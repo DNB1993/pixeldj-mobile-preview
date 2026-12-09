@@ -1,6 +1,7 @@
-import { createRhythmGame } from './rhythm-game.mjs?v=10';
+import { createWorkshop } from './workshop.mjs?v=11.1';
+import { createRhythmGame } from './rhythm-game.mjs?v=11';
 
-import { audibleContextTime } from './rhythm-engine.mjs?v=10';
+import { audibleContextTime } from './rhythm-engine.mjs?v=11';
 import { latestCueIndex } from './rhythm-concert.mjs?v=10';
 
 let concertAnalysis, concertEvents, lastCue = -1;
@@ -91,7 +92,7 @@ $('file').onchange = (event) => {
   if (!event.target.files.length) return;
   const first = tracks.length;
   for (const file of event.target.files) {
-    tracks.push({ title: file.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(file) });
+    tracks.push({ file, title: file.name.replace(/\.[^.]+$/, ''), url: URL.createObjectURL(file) });
   }
   if (workspace === 'game' || idx < 0) selectTrack(first);
   else {
@@ -137,7 +138,7 @@ function analyze(t,dt){if(!an||audio.paused){low*=.94;mid*=.94;high*=.94;rms*=.9
 energyTrend=.995*energyTrend+.005*rms;energyHistory.push(rms);if(energyHistory.length>180)energyHistory.shift();let next=rms<.012?'QUIET':rms>Math.max(.10,energyTrend*1.38)&&low>.45?'PEAK':rms<energyTrend*.66?'BREAKDOWN':rms>energyTrend*1.12?'BUILD':'GROOVE';if(next!==section&&t-sectionAt>1.1){section=next;sectionAt=t} }
 function R(x,y,w,h,c){g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),Math.max(0,Math.round(w)),Math.max(0,Math.round(h)))}function P(points,c){g.fillStyle=c;g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(Math.round(x),Math.round(y)):g.moveTo(Math.round(x),Math.round(y)));g.closePath();g.fill()}function L(x,y,X,Y,c,w=1){g.strokeStyle=c;g.lineWidth=w;g.beginPath();g.moveTo(Math.round(x)+.5,Math.round(y)+.5);g.lineTo(Math.round(X)+.5,Math.round(Y)+.5);g.stroke()}function ring(x,y,r,c,bg){for(let j=-r;j<=r;j++)for(let i=-r;i<=r;i++){let d=i*i+j*j;if(d<=r*r)R(x+i,y+j,1,1,d>=(r-2)*(r-2)?c:bg)}}function txt(s,x,y,n,c,align='center'){g.fillStyle=c;g.textAlign=align;g.font='900 '+n+'px monospace';g.fillText(s,Math.round(x),Math.round(y))}
 function panel(x,y,w,h,c){R(x,y,w,h,'#10091f');R(x,y,w,1,c);R(x,y+h-1,w,1,c);R(x,y,1,h,'#70518b');R(x+w-1,y,1,h,'#39274f')}
-function render(now){requestAnimationFrame(render);if(game.isOpen()){last=now/1000;return}let t=now/1000,dt=Math.min(.06,Math.max(.001,t-(last||t)));last=t;analyze(t,dt);
+function render(now){requestAnimationFrame(render);if(game.isOpen() || workshop.isOpen()){last=now/1000;return}let t=now/1000,dt=Math.min(.06,Math.max(.001,t-(last||t)));last=t;analyze(t,dt);
 const calm = game.reducedEffects();
 if (calm) t = 0;
 const portrait=W<H,C=W/2,sy=H*(portrait?.20:.12),floor=H*(portrait?.70:.77),sw=portrait?W*.92:W*.84,sl=C-sw/2,sr=C+sw/2,choice=$('theme').value,p=palettes[choice==='auto'?themeIndex:choice==='neon'?0:choice==='sunset'?1:2],a=p[0],b=p[1],c=p[2],d=p[3],live=!audio.paused&&!calm,drive=calm?0:show.demo&&!live?.8:Math.min(1,rms*4+low*.22),pulse=calm?0:show.demo&&!live?Math.pow(Math.max(0,1-(t*2)%1),4):beatPulse*drive;
@@ -229,6 +230,12 @@ const game = createRhythmGame({
   },
   volume: () => audio.volume,
   status,
+});
+
+const workshop = createWorkshop({
+  getTrack: () => tracks[idx], initAudio: async () => { await init(); return ac; },
+  decoded: game.decoded, volume: () => audio.volume, status, updateRecord: game.updateRecord,
+  testPlay() { $('rh-part').value = 'custom'; game.loadGame(); },
 });
 
 let workspace = 'game';

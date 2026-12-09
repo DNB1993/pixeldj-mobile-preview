@@ -287,3 +287,45 @@ main:fullscreen #rh-game { height: 100%; }
   .rh-row b { font-size: 13px; }
   #rh-panel { padding: 10px; }
 }
+
+body.workshop-open { overflow: hidden; }
+body.workshop-open > header { display: none; }
+#workshop {
+  position: fixed; inset: 0; overflow-y: auto; background: #111017; color: #f4eff7;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, calc((100vw - 620px)/2)) max(14px, env(safe-area-inset-bottom));
+}
+#workshop button, #workshop select, #workshop .import, #workshop summary { min-height: 44px; }
+.ws-head, .ws-row { display: flex; align-items: center; gap: 8px; }
+.ws-head { justify-content: space-between; }
+.ws-head h1 { margin: 2px 0; font-size: 26px; letter-spacing: -.04em; }
+#ws-track { overflow-wrap: anywhere; }
+#ws-status { color: #e0c9ed; min-height: 1.4em; margin: 8px 0; }
+.ws-row { flex-wrap: wrap; margin: 6px 0; }
+#ws-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+#ws-seek { width: 100%; height: 38px; }
+#ws-timeline { display: block; width: 100%; height: clamp(120px, 23dvh, 200px); background: #211f29; touch-action: none; }
+#ws-pads { display: flex; gap: 5px; margin: 7px 0; touch-action: none; user-select: none; }
+#ws-pads button { flex: 1; height: clamp(64px, 12dvh, 110px); background: #222128; color: var(--lane); border: 1px solid #48424c; border-bottom: 4px solid var(--lane); touch-action: none; }
+#ws-pads button.active { background: var(--lane); color: #141218; }
+#ws-edit details { border-block: 1px solid #413946; margin: 8px 0; }
+#ws-edit summary { padding: 12px 0; cursor: pointer; }
+#ws-edit input[type=number] { display: block; width: 6em; min-height: 44px; font: inherit; }
+#ws-notes { min-width: 0; flex: 1; }
+#workshop.live { overflow: hidden; }
+#workshop.live #ws-edit { display: none; }
+#workshop.live #ws-track { display: block; max-width: 65vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-height: 460px) {
+  #workshop.live .ws-head h1 { display: none; }
+  #workshop.live #ws-timeline { height: 16dvh; }
+  #workshop.live #ws-status { margin: 2px 0; }
+}
+
+#ws-palette {display:grid;grid-template-columns:1fr 1.25fr .6fr;gap:5px}
+#ws-palette select {min-width:0;width:100%;padding:6px}
+#workshop.live #ws-palette {display:none}
+#ws-properties {align-items:end}
+#ws-properties label {font-size:12px;color:#c9bfd1}
+#ws-properties select {display:block}
+#ws-timeline {border-radius:8px;border:1px solid #51435f;cursor:crosshair}
+#ws-pads button {height:clamp(76px,14dvh,112px);min-width:0;padding:6px}
+@media(max-height:460px){#workshop.live #ws-pads button {height:clamp(54px,17dvh,76px)}}

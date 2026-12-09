@@ -37,23 +37,26 @@ export class RhythmPlayback {
     this.gain.gain.value = volume;
     this.gain.connect(context.destination);
     this.position = 0;
+    this.rate = 1;
   }
 
   time(timestamp) {
     if (!this.source) return this.position;
-    return this.position + audibleContextTime(this.context, timestamp) - this.startsAt;
+    return this.position + (audibleContextTime(this.context, timestamp) - this.startsAt) * this.rate;
   }
 
   countdown(timestamp) {
     return this.position - this.time(timestamp);
   }
 
-  start(delay = 3) {
+  start(delay = 3, rate = 1) {
     this.stop();
     const source = this.context.createBufferSource();
     source.buffer = this.buffer;
+    this.rate = rate;
+    if (rate !== 1) source.playbackRate.value = rate;
     source.connect(this.gain);
-    this.startsAt = audibleContextTime(this.context) + delay;
+    this.startsAt = Math.max(this.context.currentTime, audibleContextTime(this.context) + delay);
     source.start(this.startsAt, this.position);
     this.source = source;
   }
@@ -62,7 +65,7 @@ export class RhythmPlayback {
     if (!this.source) return;
     const liveTime = this.time();
     const pauseTime = this.context.state === 'running' ? liveTime
-      : Math.min(liveTime, this.position + this.context.currentTime - this.startsAt);
+      : Math.min(liveTime, this.position + (this.context.currentTime - this.startsAt) * this.rate);
     this.position = clamp(pauseTime, this.position, this.buffer.duration);
     this.stop();
   }

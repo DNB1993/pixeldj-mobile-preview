@@ -1,0 +1,430 @@
+import { adjustObject, createObject } from './workshop-magnet.mjs?v=11.1';
+import { analyze, detectBeatGrid, clamp, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=11';
+import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=11';
+
+const $ = id => document.getElementById(id);
+const ws = name => $('ws-' + name);
+const say = message => { ws('status').textContent = message; };
+const seconds = t => t.toFixed(3) + ' s';
+
+export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay }) {
+  const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
+  let task, editor, playback, lanes, selected, limit, frame, starting = false;
+  let drag, beatGrid, captureFloor = 0, completed = [];
+  const held = new Map();
+  const playing = () => !!playback?.source;
+  const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
+  const span = () => Math.min(Number(ws("zoom").value) || 4, editor.target.duration);
+  const viewStart = t => clamp(t - span() / 2, 0, editor.target.duration - span());
+
+  function magnet(exclude) {
+    const mode = ws('grid').value;
+    if (mode === 'beat' || mode === 'half') return beatGrid ? {step:beatGrid.period/(mode==='half'?2:1),phase:beatGrid.phase} : {};
+    if (mode === 'notes') return {anchors:editor.notes.filter(n=>n!==exclude).flatMap(n=>[n.t,...(n.end===undefined?[]:[n.end])])};
+    return {step:Number(mode)||0};
+  }
+  function options(exclude, snap=true) {
+    return {duration:editor.target.duration,lanes,magnet:snap?magnet(exclude):{}};
+  }
+  function change(note, changes, snap=true) {
+    const next=adjustObject(note,changes,options(note,snap));
+    editor.edit(editor.notes.map(n=>n===note?next:n));
+    selected=next;
+    playback.position=next.t;
+    refresh();
+  }
+  ws('grid').onchange=()=>{
+    const mode=ws('grid').value;
+    if(editor&&(mode==='beat'||mode==='half')&&beatGrid===undefined) {
+      beatGrid=detectBeatGrid(analyze(playback.buffer),editor.target.duration);
+    }
+    if((mode==='beat'||mode==='half')&&!beatGrid){
+      ws('grid').value='0';refresh('No reliable beat grid. Use free placement or the timing grid.');return;
+    }
+    draw();
+  };
+  ws('zoom').onchange=()=>{drag=null;draw();};
+
+  function draw() {
+    if (!editor) return;
+    const t = position(), start = drag?.start ?? viewStart(t), range = span();
+    ws('time').textContent = seconds(t);
+    ws('seek').value = t;
+    const w = timeline.clientWidth, h = timeline.clientHeight;
+    const scale = Math.min(2, devicePixelRatio);
+    if (timeline.width !== Math.round(w * scale) || timeline.height !== Math.round(h * scale)) {
+      timeline.width = Math.round(w * scale);
+      timeline.height = Math.round(h * scale);
+    }
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const x = time => (time - start) * w / range;
+    const row = h / lanes;
+    ctx.fillStyle = '#49434d';
+    for (let lane = 1; lane < lanes; lane++) ctx.fillRect(0, row * lane, w, 1);
+    for (let tick = Math.ceil(start); tick <= start + range; tick++) ctx.fillRect(x(tick), 0, 1, h);
+    const snap=magnet(selected);
+    if(snap.step>0){
+      ctx.fillStyle='#67567b';
+      const step=snap.step, phase=snap.phase||0;
+      for(let tick=phase+Math.ceil((start-phase)/step)*step;tick<=start+range;tick+=step)ctx.fillRect(x(tick),0,1,h);
+    }
+    ctx.font = '11px system-ui';
+    LANES.slice(0, lanes).forEach(({ key, color }, lane) => {
+      ctx.fillStyle = color;
+      ctx.fillText(key, 5, row * (lane + .5) + 4);
+    });
+    const visible=editor.notes.filter(n=>!(drag?.preview&&drag.note===n));
+    if(drag?.preview)visible.push(drag.preview);
+    for (const note of visible) {
+      if ((note.end ?? note.t) < start || note.t > start + range) continue;
+      const head=x(note.t), tail=x(note.end??note.t);
+      const active=note===selected||note===drag?.preview;
+      const height=Math.min(20,row*.48);
+      if(note.type==='chord'){
+        ctx.strokeStyle='#e5d7f5';ctx.lineWidth=3;
+        ctx.beginPath();ctx.moveTo(head,row*(note.lane+.5));ctx.lineTo(head,row*(note.other+.5));ctx.stroke();
+      }
+      for (const lane of note.type === 'chord' ? [note.lane,note.other] : [note.lane]) {
+        const y=row*(lane+.5), top=y-height/2;
+        ctx.fillStyle=LANES[lane].color;
+        if(note.type==='hold'){
+          ctx.globalAlpha=.6;ctx.fillRect(head,top,Math.max(8,tail-head),height);ctx.globalAlpha=1;
+          ctx.fillRect(tail-4,top-3,8,height+6);
+        }
+        ctx.fillRect(head-6,top,12,height);
+        if(active){
+          ctx.strokeStyle='white';ctx.lineWidth=1.5;ctx.strokeRect(head-8,top-3,Math.max(16,tail-head+14),height+6);
+        }
+      }
+    }
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(clamp(x(t), 0, w - 2), 0, 2, h);
+  }
+
+  function refresh(message) {
+    if (!editor) return;
+    if (!editor.notes.includes(selected)) selected = null;
+    if (!playing()) {
+      ws('notes').replaceChildren(new Option('Select note · ' + editor.notes.length, ''));
+      editor.notes.forEach((n, i) => {
+        const names = LANES[n.lane].name + (n.type === 'chord' ? ' + ' + LANES[n.other].name : '');
+        ws('notes').add(new Option(seconds(n.t) + ' · ' + names + ' ' + n.type, i));
+      });
+      ws('notes').value = selected ? String(editor.notes.indexOf(selected)) : '';
+      for (const name of ['delete', 'earlier', 'later', 'move']) ws(name).disabled = !selected;
+      ws('undo').disabled = !editor.undoStack.length;
+      ws('redo').disabled = !editor.redoStack.length;
+      ws('test').disabled = !editor.notes.length;
+      ws('properties').hidden = !selected;
+      ws('tail-label').hidden = selected?.type !== 'hold';
+      ws('other-label').hidden = selected?.type !== 'chord';
+      if(selected){
+        ws('lane').value=selected.lane;
+        if(selected.type==='hold')ws('length').value=(selected.end-selected.t).toFixed(3);
+        if(selected.type==='chord')ws('other').value=selected.other;
+      }
+    }
+    try { validateNotes(editor.notes, editor.target); }
+    catch (error) { message = error.message; }
+    say(message || (playing() ? 'Recording · tap or hold the pads' : editor.dirty ? 'Unsaved edits · ' + editor.notes.length + ' notes' : 'Tap the timeline to place a note. Play to record.'));
+    draw();
+  }
+
+  function flush() {
+    if (!completed.length) return;
+    const grid = ws('grid').value !== '0';
+    let notes = gestureNotes(completed);
+    if(grid) notes=notes.map(n=>adjustObject(n,{t:n.t},options(n)));
+    // A snap at a punch boundary must never put the replacement into a neighboring range.
+    if (grid && notes.some(n => n.t < captureFloor || n.t >= limit || n.end > limit)) {
+      notes = gestureNotes(completed);
+    }
+    const split = completed.length > 2 && notes.length === completed.length;
+    completed = [];
+    editor.edit([...editor.notes, ...notes]);
+    selected = notes.at(-1);
+    refresh(split ? 'Recorded individual notes. Chords support two short presses.' : undefined);
+  }
+
+  function pause(message) {
+    if (!playing()) return;
+    playback.pause();
+    playback.position = clamp(playback.position, 0, limit);
+    for (const p of held.values()) completed.push({ ...p, end: Math.max(p.t, playback.position) });
+    held.clear();
+    for (const pad of ws('pads').children) pad.classList.remove('active');
+    flush();
+    editor.endRange();
+    captureFloor = 0;
+    cancelAnimationFrame(frame);
+    screen.classList.remove('live');
+    ws('play').textContent = 'Play / record';
+    ws('rate').disabled = false;
+    limit = editor.target.duration;
+    refresh(message);
+  }
+
+  function tick() {
+    if (!playing()) return;
+    if (playback.time() >= limit) return pause('End of recording range.');
+    draw();
+    frame = requestAnimationFrame(tick);
+  }
+
+  async function start(range) {
+    if (!editor || starting || playing()) return;
+    const session = task;
+    starting = true;
+    try {
+      await initAudio();
+      if (task !== session || document.hidden) return;
+      if (range) {
+        editor.beginRange(...range);
+        playback.position = range[0];
+      } else if (playback.position >= editor.target.duration) playback.position = 0;
+      limit = range?.[1] ?? editor.target.duration;
+      playback.start(0, Number(ws('rate').value));
+      captureFloor = playback.position;
+      screen.classList.add('live');
+      screen.scrollTop = 0;
+      ws('play').textContent = 'Pause';
+      ws('rate').disabled = true;
+      refresh();
+      tick();
+    } catch (error) {
+      if (editor?.recordingRange) { editor.endRange(); editor.undo(); }
+      limit = editor?.target.duration;
+      refresh(error.message);
+    }
+    finally { if (session === task) starting = false; }
+  }
+
+  function down(id, lane, stamp) {
+    if (held.has(id)) return;
+    const t = position(inputTimestamp(stamp));
+    if (t >= limit) return say('Move the cursor before the end to add a note.');
+    held.set(id, { t, lane });
+    ws('pads').children[lane].classList.add('active');
+  }
+
+  function up(id, stamp, canceled) {
+    const p = held.get(id);
+    if (!p) return;
+    held.delete(id);
+    if (!canceled) completed.push({ ...p, end: Math.max(p.t, position(inputTimestamp(stamp))) });
+    if (![...held.values()].some(n => n.lane === p.lane)) ws('pads').children[p.lane].classList.remove('active');
+    if (!held.size) flush();
+    if (canceled) say('Interrupted press canceled.');
+  }
+
+  function close() {
+    if (playing()) pause();
+    if (editor?.dirty && !confirm('Leave Workshop and discard unsaved edits?')) return false;
+    task?.abort();
+    playback?.dispose();
+    editor = playback = selected = task = null;
+    starting = false;
+    drag = null;
+    held.clear();
+    completed = [];
+    screen.hidden = true;
+    $('dashboard').hidden = false;
+    document.body.classList.remove('workshop-open');
+    updateRecord();
+    ws('open').focus();
+    return true;
+  }
+
+  async function open() {
+    const track = getTrack(), level = $('rh-level').value;
+    if (!track) return status('Select or import a song first.');
+    const session = new AbortController();
+    task = session;
+    ws('track').textContent = track.title + ' · ' + level;
+    ws('ready').hidden = true;
+    $('dashboard').hidden = true;
+    screen.hidden = false;
+    screen.scrollTop = 0;
+    ws('back').focus();
+    document.body.classList.add('workshop-open');
+    say('Opening audio…');
+    try {
+      const context = await initAudio();
+      session.signal.throwIfAborted();
+      const [buffer, song] = await Promise.all([decoded(track, context, session.signal), songIdentity(track)]);
+      session.signal.throwIfAborted();
+      const target = { song, level, duration: buffer.duration };
+      editor = new ChartEditor(target, readChart(localStorage, target));
+      playback = new RhythmPlayback(context, buffer, volume());
+      context.addEventListener('statechange', () => {
+        if (context.state !== 'running') pause('Audio interrupted.');
+      }, { signal: session.signal });
+      lanes = DIFFICULTIES[level].lanes;
+      limit = buffer.duration;
+      ws('from').value = 0;
+      ws('to').value = ws('seek').max = limit;
+      ws('grid').value = '0';ws('type').value='tap';ws('zoom').value='4';beatGrid=undefined;
+      for(const name of ['lane','other'])ws(name).replaceChildren(...LANES.slice(0,lanes).map((l,i)=>new Option(l.name,i)));
+      ws('pads').replaceChildren(...LANES.slice(0, lanes).map(({ name, color }, lane) => {
+        const pad = document.createElement('button');
+        pad.textContent = LANES[lane].key + ' · ' + name;
+        pad.style.setProperty('--lane', color);
+        pad.onpointerdown = e => {
+          if (e.button !== 0) return;
+          if (e.isTrusted) pad.setPointerCapture(e.pointerId);
+          down(e.pointerId, lane, e.timeStamp);
+        };
+        pad.onpointerup = e => up(e.pointerId, e.timeStamp, false);
+        pad.onpointercancel = pad.onlostpointercapture = e => up(e.pointerId, e.timeStamp, true);
+        pad.onclick = e => {
+          if (!e.detail && !playing() && !e.pointerType) place(lane, playback.position);
+        };
+        return pad;
+      }));
+      ws('ready').hidden = false;
+      refresh();
+    } catch (error) { if (task === session) say(error.message); }
+  }
+
+  function place(lane, t) {
+    if (t >= limit) return say('Move the cursor before the end to add a note.');
+    const note = createObject(ws('type').value,t,lane,options());
+    selected = note;
+    editor.edit([...editor.notes, note]);
+    refresh();
+  }
+
+  function laneKey(event, pressed) {
+    if (!editor || event.ctrlKey || event.altKey || event.metaKey ||
+        event.target.closest?.('input, select, textarea')) return;
+    const lane = LANES.slice(0, lanes).findIndex(l => event.code === 'Key' + l.key);
+    if (lane < 0) return;
+    event.preventDefault();
+    if (pressed && !event.repeat) down(event.code, lane, event.timeStamp);
+    if (!pressed) up(event.code, event.timeStamp, false);
+  }
+  window.addEventListener('keydown', e => laneKey(e, true));
+  window.addEventListener('keyup', e => laneKey(e, false));
+
+  ws('open').onclick = open;
+  ws('back').onclick = close;
+  ws('play').onclick = () => playing() ? pause() : start();
+  ws('seek').oninput = e => {
+    const value = Number(e.target.value);
+    pause();
+    playback.position = value;
+    draw();
+  };
+  ws('notes').onchange = e => {
+    selected = editor.notes[e.target.value];
+    if (selected) playback.position = clamp(selected.t, 0, limit);
+    refresh();
+  };
+  function point(e, start) {
+    const rect = timeline.getBoundingClientRect();
+    return {
+      t: start + clamp((e.clientX - rect.left) / rect.width, 0, 1) * span(),
+      lane: clamp(Math.floor((e.clientY - rect.top) / rect.height * lanes), 0, lanes - 1),
+    };
+  }
+
+  timeline.onpointerdown = e => {
+    if (!editor || playing() || e.button !== 0 || drag) return;
+    const start = viewStart(position()), { t, lane } = point(e, start);
+    const margin = 12 / timeline.clientWidth * span();
+    const note = editor.notes.find(n => (n.lane === lane || n.other === lane)
+      && n.t <= t + margin && (n.end ?? n.t) >= t - margin);
+    const resize=note?.type==='hold'&&Math.abs(note.end-t)<margin&&Math.abs(note.end-t)<Math.abs(note.t-t);
+    drag = { id: e.pointerId, start, note, t, lane, x: e.clientX, resize };
+    if (e.isTrusted) timeline.setPointerCapture(e.pointerId);
+    if (note) { selected = note; refresh(resize?'Drag the tail to resize.':'Drag to move this object.'); }
+  };
+  function preview(e, origin) {
+    const {t,lane}=point(e,origin.start);
+    return origin.resize
+      ? adjustObject(origin.note,{end:origin.note.end+t-origin.t},options(origin.note))
+      : adjustObject(origin.note,{t:origin.note.t+t-origin.t,lane:origin.note.lane+lane-origin.lane},options(origin.note));
+  }
+  timeline.onpointermove=e=>{
+    if(drag?.id!==e.pointerId||!drag.note||playing())return;
+    try{drag.preview=preview(e,drag);draw();}catch{}
+  };
+  timeline.onpointerup = e => {
+    if (drag?.id !== e.pointerId) return;
+    const origin=drag;drag=null;
+    if(playing())return;
+    const {t,lane}=point(e,origin.start);
+    if(!origin.note){playback.position=t;place(lane,t);return;}
+    if(lane!==origin.lane||Math.abs(e.clientX-origin.x)>4){
+      try{
+        selected=preview(e,origin);
+        editor.edit(editor.notes.map(n=>n===origin.note?selected:n));
+        playback.position=selected.t;refresh();
+      }catch(error){refresh(error.message);}
+    }else{playback.position=origin.note.t;refresh();}
+  };
+  timeline.onpointercancel=timeline.onlostpointercapture=e=>{if(drag?.id===e.pointerId){drag=null;draw();}};
+  function move(t,lane=selected.lane,snap=true){
+    try{change(selected,{t,lane},snap);}catch(error){say(error.message);}
+  }
+  ws('earlier').onclick=()=>move(selected.t-.01,selected.lane,false);
+  ws('later').onclick=()=>move(selected.t+.01,selected.lane,false);
+  ws('move').onclick=()=>move(position());
+  ws('lane').onchange=()=>{if(selected)move(selected.t,Number(ws('lane').value),false);};
+  ws('length').onchange=()=>{
+    if(selected?.type!=='hold')return;
+    try{change(selected,{end:selected.t+ws('length').valueAsNumber},false);}catch(error){refresh(error.message);}
+  };
+  ws('other').onchange=()=>{
+    if(selected?.type!=='chord')return;
+    const other=Number(ws('other').value);
+    if(other===selected.lane){refresh('Choose a different chord lane.');return;}
+    const next={...selected,other};
+    editor.edit(editor.notes.map(n=>n===selected?next:n));selected=next;refresh();
+  };
+  ws('delete').onclick = () => { editor.remove(selected); refresh(); };
+  ws('undo').onclick = () => { editor.undo(); refresh(); };
+  ws('redo').onclick = () => { editor.redo(); refresh(); };
+  ws('replace').onclick = () => {
+    const startAt = ws('from').valueAsNumber, endAt = ws('to').valueAsNumber;
+    if (!(startAt >= 0 && startAt < endAt && endAt <= editor.target.duration)) return say('Choose a range within the song.');
+    if (confirm('Delete notes from ' + seconds(startAt) + ' up to ' + seconds(endAt) + ' and record this range?')) start([startAt, endAt]);
+  };
+  function save() {
+    try { editor.save(localStorage); refresh('Chart saved on this device.'); return true; }
+    catch (error) { say(error.message); return false; }
+  }
+  ws('save').onclick = save;
+  ws('test').onclick = () => { if (save() && close()) testPlay(); };
+  ws('export').onclick = () => {
+    try {
+      const blob = new Blob([JSON.stringify(editor.document(), null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.download = 'PixelDJ-' + editor.target.level + '.json';
+      link.href = URL.createObjectURL(blob);
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (error) { say(error.message); }
+  };
+  ws('import').onchange = async e => {
+    const file = e.target.files[0], session = task;
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const json = await file.text();
+      if (task !== session || playing()) return;
+      const chart = parseChart(json, editor.target);
+      if (editor.notes.length && !confirm('Replace this draft with ' + chart.notes.length + ' imported notes?')) return;
+      editor.edit(chart.notes);
+      refresh('Chart imported. Save to keep your edits.');
+    } catch (error) { if (task === session) say(error.message); }
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) pause('Recording paused.'); });
+  window.addEventListener('blur', () => pause('Recording paused.'));
+  window.addEventListener('resize', draw);
+  window.addEventListener('beforeunload', e => {
+    if (editor?.dirty || held.size) { e.preventDefault(); e.returnValue = ''; }
+  });
+  return { isOpen: () => !screen.hidden };
+}

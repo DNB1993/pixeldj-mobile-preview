@@ -1,8 +1,9 @@
 import {
   analyze, audibleContextTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, makeMelodyChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs?v=10';
+} from './rhythm-engine.mjs?v=11';
 
+import { readChart, songIdentity } from './workshop-engine.mjs?v=11';
 import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=10';
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +43,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   };
   settings.offset = clamp(Number(settings.offset) || 0, -250, 250);
 
-  let part = "melody", chartKey;
+  let part = "melody", chartKey, runRecordKey;
   let phase = 'closed', menuView, settingsFromHome = false, load, cache, track, level, run, playback, audioContext;
   let pads = [], receptors = [], geometry, animation = 0, calibration, pendingStart;
   const reduced = () => motion.matches || settings.reduced;
@@ -69,9 +70,25 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   function updateRecord() {
     const selected = getTrack();
     const id = selected?.library ? selected.url : cache?.url === selected?.url ? cache?.fingerprint : null;
-    const record = id && getRecord(`pixeldj.record.v1:${id}:${difficulty.value}${$("rh-part").value==="melody"?":melody-v10":""}`);
+    const mode = $('rh-part').value;
+    let key;
+    if (mode === 'custom') {
+      const song = selected?.library ? selected.url : selected?.contentId;
+      if (song && cache?.url === selected.url) {
+        try {
+          const chart = readChart(localStorage, { song, level: difficulty.value, duration: cache.buffer.duration });
+          if (chart) key = recordKey(song, difficulty.value, mode, chart.revision);
+        } catch { /* Play reports invalid saved data. */ }
+      }
+    } else if (id) key = recordKey(id, difficulty.value, mode);
+    const record = key && getRecord(key);
     $('rh-home-record').hidden = !record;
     if (record) $('rh-home-record').textContent = `Best ${record.score.toLocaleString()} · ${record.accuracy}%`;
+  }
+
+  function recordKey(id, level, mode, revision) {
+    if (mode === 'custom') return 'pixeldj.record.custom.v1:' + JSON.stringify([id, level, revision]);
+    return `pixeldj.record.v1:${id}:${level}${mode === 'melody' ? ':melody-v10' : ''}`;
   }
 
   function setPhase(value) {
@@ -217,16 +234,25 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     });
   }
 
-  async function prepareAnalysis(url, context, signal) {
-    if (cache?.url === url) return cache.cues;
-    const response = await fetch(url, { signal });
+  async function decoded(track, context, signal) {
+    signal.throwIfAborted();
+    if (cache?.url === track.url) return cache.buffer;
+    const response = await fetch(track.url, { signal });
     if (!response.ok) throw new Error('The track could not be loaded.');
     const buffer = await context.decodeAudioData(await response.arrayBuffer());
     signal.throwIfAborted();
-    const frames = analyze(buffer);
-    const cues = concertCues(frames, buffer.duration);
-    cache = { url, buffer, frames, cues, fingerprint: trackFingerprint(buffer), charts: new Map() };
-    return cues;
+    cache = { url: track.url, buffer, fingerprint: trackFingerprint(buffer), charts: new Map() };
+    return buffer;
+  }
+
+  async function prepareAnalysis(url, context, signal) {
+    const buffer = await decoded({ url }, context, signal);
+    signal.throwIfAborted();
+    if (!cache.cues) {
+      cache.frames = analyze(buffer);
+      cache.cues = concertCues(cache.frames, buffer.duration);
+    }
+    return cache.cues;
   }
 
   async function loadGame() {
@@ -247,7 +273,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     setOpen(true);
     populateLanes(DIFFICULTIES[level].lanes);
     $('rh-title').textContent = track.title;
-    $('rh-difficulty').textContent = `${level[0].toUpperCase()}${level.slice(1)} · ${pads.length} lanes · ${part === "melody" ? "Melody" : "Mix"}`;
+    $('rh-difficulty').textContent = `${level[0].toUpperCase()}${level.slice(1)} · ${pads.length} lanes · ${part === "melody" ? "Melody" : part === "custom" ? "Custom" : "Mix"}`;
     setMenu('loading', 'Analyzing audio', track.title);
     try {
       const context = await initAudio();
@@ -255,8 +281,18 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       observeContext(context);
       await prepareAnalysis(track.url, context, task.signal);
       if (task.signal.aborted) return;
-      if (!cache.charts.has(chartKey)) cache.charts.set(chartKey, (part === "melody" ? makeMelodyChart : makeChart)(cache.buffer, level, cache.frames));
-      if (!cache.charts.get(chartKey).length) throw new Error('No clear note onsets were found in this track.');
+      if (part === 'custom') {
+        const song = await songIdentity(track);
+        if (task.signal.aborted) return;
+        const chart = readChart(localStorage, { song, level, duration: cache.buffer.duration });
+        if (!chart?.notes.length) throw new Error('Save a Custom chart with notes in Workshop first.');
+        cache.charts.set(chartKey, chart.notes);
+        runRecordKey = recordKey(song, level, part, chart.revision);
+      } else {
+        if (!cache.charts.has(chartKey)) cache.charts.set(chartKey, (part === "melody" ? makeMelodyChart : makeChart)(cache.buffer, level, cache.frames));
+        if (!cache.charts.get(chartKey).length) throw new Error('No clear note onsets were found in this track.');
+        runRecordKey = recordKey(track.library ? track.url : cache.fingerprint, level, part);
+      }
       load = null;
       resetRun();
       if (document.hidden || context.state !== 'running') {
@@ -349,7 +385,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     clearInputs();
     updateScores();
     setPhase('results');
-    const key = `pixeldj.record.v1:${track.library ? track.url : cache.fingerprint}:${level}${part==="melody"?":melody-v10":""}`;
+    const key = runRecordKey;
     const previous = getRecord(key);
     const record = { score: run.score, accuracy: run.accuracy, combo: run.bestCombo };
     const improved = !previous || record.score > previous.score
@@ -709,6 +745,8 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
 
   return {
     prepareAnalysis,
+    decoded,
+    loadGame,
     reducedEffects: reduced,
     isOpen: () => phase !== 'closed',
     updateRecord,

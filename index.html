@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css">
+  <link rel="stylesheet" href="./pixel-dj.css?v=8">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V8</small></header>
   <main id="app">
-    <section id="dashboard" aria-label="PixelDJ">
+    <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
         <button data-mode="game" aria-pressed="true">Rhythm</button>
         <button data-mode="concert" aria-pressed="false">Concert</button>
@@ -18,7 +18,7 @@
       </nav>
       <div id="trackbar" class="controls">
         <select id="song" aria-label="Song library"><option value="">Select a track</option></select>
-        <label class="import">+ Import music<input id="file" type="file" multiple accept="audio/*"></label>
+        <label class="import">Import<input id="file" type="file" multiple accept="audio/*"></label>
       </div>
       <div id="gamebar" class="controls">
         <select id="rh-level" aria-label="Rhythm difficulty">
@@ -27,10 +27,10 @@
           <option value="hard">Hard</option>
           <option value="expert">Expert</option>
         </select>
-        <button id="rh-mode" class="primary">▶ Rhythm game</button>
+        <button id="rh-mode" class="primary">Play</button>
         <button id="rh-home-settings">Settings</button>
         <small id="rh-home-record" hidden></small>
-        <p id="rh-help">Hold the tails, tap linked notes together, repeat striped notes, and drag arrows to the next lane. Clear a ★ phrase to double the next six hits.</p>
+        <details id="rh-help"><summary>Guide</summary><p>Hold the tails, tap linked notes together, repeat striped notes, and drag arrows to the next lane. Clear a ★ phrase to double the next six hits.</p></details>
       </div>
       <div id="transport" hidden>
         <div class="controls">
@@ -53,14 +53,14 @@
           <select id="fx" aria-label="Effects intensity">
             <option value="0">FX off</option><option value=".55">FX low</option><option value="1" selected>FX full</option>
           </select>
-          <button id="demo">Preview show</button>
+          <button id="demo">Preview</button>
         </div>
       </div>
       <div id="studio" class="controls" hidden>
         <select id="format" aria-label="Video format">
           <option value="vertical">9:16 Shorts / TikTok</option><option value="wide">16:9 YouTube</option>
         </select>
-        <button id="record" class="rec">● Record full song</button>
+        <button id="record" class="rec">Record</button>
         <button id="stop" disabled>■ Stop</button>
         <a id="dl" hidden>Save video</a>
       </div>
@@ -72,9 +72,10 @@
     </section>
 
     <section id="rh-game" aria-label="PixelDJ rhythm game" hidden>
+      <canvas id="rh-concert" aria-hidden="true"></canvas>
       <div id="rh-toolbar">
         <div id="rh-track"><strong id="rh-title"></strong><small id="rh-difficulty"></small></div>
-        <button id="rh-pause">Pause</button>
+        <button id="rh-pause" aria-label="Pause">Ⅱ</button>
         <button id="rh-full" aria-label="Enter fullscreen">⛶</button>
       </div>
       <div id="rh-hud" class="rh-row">
@@ -107,7 +108,7 @@
             <label for="rh-latency">Timing offset <output id="rh-ms" for="rh-latency">0 ms</output></label>
             <input id="rh-latency" type="range" min="-250" max="250" value="0">
             <p id="rh-calibration-status" role="status">Tap with the clicks to measure your timing offset.</p>
-            <button id="rh-calibrate">Start calibration</button>
+            <button id="rh-calibrate">Calibrate</button>
             <div class="rh-actions"><button id="rh-settings-back">Back</button></div>
           </div>
           <div id="rh-results" hidden>
@@ -116,6 +117,7 @@
               <dt>Accuracy</dt><dd id="rh-final-accuracy"></dd>
               <dt>Best combo</dt><dd id="rh-final-combo"></dd>
               <dt>Hits / misses</dt><dd id="rh-final-count"></dd>
+              <dt>Mean frame interval</dt><dd id="rh-frame-time"></dd>
               <dt>Local high score</dt><dd id="rh-final-record"></dd>
             </dl>
             <div class="rh-actions">
@@ -127,6 +129,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs"></script>
+  <script type="module" src="./pixel-dj.mjs?v=8"></script>
 </body>
 </html>

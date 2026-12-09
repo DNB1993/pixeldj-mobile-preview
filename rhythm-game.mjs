@@ -1,7 +1,9 @@
 import {
-  audibleContextTime, calibrationOffset, clamp, DIFFICULTIES, LANES,
+  analyze, audibleContextTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs';
+} from './rhythm-engine.mjs?v=8';
+
+import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=8';
 
 const $ = (id) => document.getElementById(id);
 const COUNTDOWN = 3;
@@ -23,7 +25,7 @@ function getRecord(key) {
 }
 
 function eventTime(event) {
-  return event.timeStamp > 0 && event.timeStamp < 1e12 ? event.timeStamp : performance.now();
+  return inputTimestamp(event.timeStamp);
 }
 
 export function createRhythmGame({ getTrack, initAudio, prepare, volume, status }) {
@@ -32,21 +34,27 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   const panel = $('rh-panel'), overlay = $('rh-overlay');
   const difficulty = $('rh-level'), menuTitle = $('rh-menu-title'), menuMessage = $('rh-menu-message');
   const counter = $('rh-countdown'), feedback = $('rh-feedback');
+  const stage = concertLayer($('rh-concert'));
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const settings = {
-    offset: 0, haptics: false, reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    offset: 0, haptics: false, reduced: false,
     ...readLocal(SETTINGS_KEY),
   };
   settings.offset = clamp(Number(settings.offset) || 0, -250, 250);
 
   let phase = 'closed', menuView, settingsFromHome = false, load, cache, track, level, run, playback, audioContext;
   let pads = [], receptors = [], geometry, animation = 0, calibration, pendingStart;
-  let seenRevision = 0, lastFeedback = -Infinity, pulseUntil = -Infinity, toastUntil = -Infinity;
+  const reduced = () => motion.matches || settings.reduced;
+  const strikes = new Map();
+  let lastBuzz = -Infinity, previousFrame, frameSum, frameCount;
+  let seenRevision = 0, lastFeedback = -Infinity, toastUntil = -Infinity;
   const inputs = new Map();
 
   function updateSettings() {
     $('rh-haptics').checked = !!settings.haptics;
     $('rh-haptics').disabled = typeof navigator.vibrate !== 'function';
-    $('rh-reduced').checked = !!settings.reduced;
+    $('rh-reduced').checked = reduced();
+    $('rh-reduced').disabled = motion.matches;
     $('rh-latency').value = settings.offset;
     $('rh-ms').value = `${settings.offset > 0 ? '+' : ''}${settings.offset} ms`;
   }
@@ -125,6 +133,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   }
 
   function measure() {
+    stage.resize(screen.clientWidth, screen.clientHeight);
     const bounds = field.getBoundingClientRect();
     if (!bounds.width || !bounds.height || !receptors.length) {
       geometry = null;
@@ -182,8 +191,16 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     updateScores();
     lastFeedback = now;
     if (run.hits > hitsBefore) {
-      pulseUntil = now + 210;
-      if (settings.haptics) navigator.vibrate?.(9);
+      const { lane, other, points } = run.judgment;
+      if (!points) return;
+      strikes.set(lane, now);
+      if (other !== undefined) strikes.set(other, now);
+      const cue = hapticCue(points, run.feedback.includes('Power'), now - lastBuzz,
+        settings.haptics === true && typeof navigator.vibrate === 'function');
+      if (cue) {
+        lastBuzz = now;
+        navigator.vibrate(cue);
+      }
     }
   }
 
@@ -225,9 +242,10 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
         if (!response.ok) throw new Error('The track could not be loaded.');
         const buffer = await context.decodeAudioData(await response.arrayBuffer());
         if (task.signal.aborted) return;
-        cache = { url: track.url, buffer, fingerprint: trackFingerprint(buffer), charts: new Map() };
+        const frames = analyze(buffer);
+        cache = { url: track.url, buffer, frames, cues: concertCues(frames, buffer.duration), fingerprint: trackFingerprint(buffer), charts: new Map() };
       }
-      if (!cache.charts.has(level)) cache.charts.set(level, makeChart(cache.buffer, level));
+      if (!cache.charts.has(level)) cache.charts.set(level, makeChart(cache.buffer, level, cache.frames));
       if (!cache.charts.get(level).length) throw new Error('No clear note onsets were found in this track.');
       load = null;
       resetRun();
@@ -247,7 +265,10 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     playback = new RhythmPlayback(audioContext, cache.buffer, volume());
     run = new RhythmRun(cache.charts.get(level), level);
     seenRevision = 0;
-    pulseUntil = lastFeedback = toastUntil = -Infinity;
+    frameCount = frameSum = 0;
+    previousFrame = undefined;
+    strikes.clear();
+    lastFeedback = toastUntil = -Infinity;
     clearInputs();
     updateScores();
   }
@@ -288,6 +309,8 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     clearInputs();
     counter.hidden = true;
     feedback.textContent = '';
+    previousFrame = undefined;
+    strikes.clear();
     setPhase('paused');
     updateScores();
     setMenu('paused', 'Paused', message);
@@ -325,6 +348,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       records.set(key, record);
       writeLocal(key, record);
     }
+    $('rh-frame-time').textContent = frameCount ? (frameSum / frameCount).toFixed(1) + ' ms' : '—';
     $('rh-final-score').textContent = run.score.toLocaleString();
     $('rh-final-accuracy').textContent = `${run.accuracy}%`;
     $('rh-final-combo').textContent = `${run.bestCombo}×`;
@@ -333,17 +357,18 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     setMenu('results', 'Song complete', improved && run.hits ? 'New local record' : track.title);
   }
 
-  function startPlaying(timestamp) {
-    if (phase !== 'countdown' || playback.countdown(timestamp) > 0) return;
+  function startPlaying(songTime) {
+    if (phase !== 'countdown' || songTime < playback.position) return;
     setPhase('playing');
     counter.hidden = true;
   }
 
   function judge(input, lane, event, action, canceled = false) {
     const timestamp = eventTime(event);
-    startPlaying(timestamp);
+    const songTime = playback?.time(timestamp);
+    startPlaying(songTime);
     if (phase !== 'playing' || audioContext.state !== 'running') return false;
-    const hits = run.hits, time = playback.time(timestamp) - settings.offset / 1000;
+    const hits = run.hits, time = songTime - settings.offset / 1000;
     if (action === 'press') run.press(lane, input, time);
     else if (action === 'move') run.move(input, lane, time);
     else run.release(input, time, canceled);
@@ -455,20 +480,20 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     if (!geometry) return;
     const { width, height, targets } = geometry;
     const hit = targets[0].y;
-    const pulse = settings.reduced ? 0 : Math.max(0, (pulseUntil - now) / 210);
-    const boost = run?.boost ? 1 : 0;
     ctx.clearRect(0, 0, width, height);
-    if (!settings.reduced && (pulse || (run?.combo ?? 0) >= 10 || boost)) {
-      const glow = ctx.createLinearGradient(0, 0, 0, height);
-      glow.addColorStop(0, boost ? '#2b2011' : '#211234');
-      glow.addColorStop(1, '#100c1d');
-      ctx.fillStyle = glow;
-      ctx.fillRect(0, 0, width, height);
-      ctx.globalAlpha = 0.12 + pulse * 0.10;
-      for (const target of targets) {
-        line(width / 2, 0, target.x, hit, boost ? '#ffd167' : '#bd86ff', 8);
+    for (const [lane, started] of strikes) {
+      const age = Math.max(0, now - started) / 220;
+      if (age >= 1 || reduced()) { strikes.delete(lane); continue; }
+      const { x, y, width: size } = targets[lane];
+      ctx.globalAlpha = (1 - age) * 0.85;
+      ctx.strokeStyle = ctx.fillStyle = LANES[lane].color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(x, y, size * (0.46 + age * 0.12), 6 + age * 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const side of [-1, 1]) {
+        ctx.fillRect(x + side * size * (0.45 + age * 0.12), y - 7 - age * 11, 2, 2);
       }
-      ctx.globalAlpha = 1;
     }
     for (const [lane, target] of targets.entries()) {
       ctx.globalAlpha = 0.045;
@@ -533,23 +558,32 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   function frame(now) {
     animation = requestAnimationFrame(frame);
     tickCalibration(now);
-    startPlaying(now);
-    const time = playback ? playback.time(now) - settings.offset / 1000 : 0;
+    const songTime = playback?.time(now) ?? 0;
+    startPlaying(songTime);
+    const time = songTime - settings.offset / 1000;
     if (phase === 'countdown') {
-      const numeral = String(Math.max(1, Math.ceil(playback.countdown(now))));
+      const numeral = String(Math.max(1, Math.ceil(playback.position - songTime)));
       if (counter.textContent !== numeral) counter.textContent = numeral;
     } else if (phase === 'playing') {
+      if (previousFrame !== undefined) {
+        frameSum += now - previousFrame;
+        frameCount++;
+      }
+      previousFrame = now;
       const before = run.hits;
       run.advance(time - 0.025);
       react(now, before);
-      if (playback.time(now) >= cache.buffer.duration + 0.035
+      if (songTime >= cache.buffer.duration + 0.035
           && (run.judged === run.notes.length || time >= cache.buffer.duration)) finish();
     }
     if (now >= toastUntil) {
-      const text = phase === 'playing' && now - lastFeedback < 620 ? run.feedback : '';
+      const offset = run?.judgment?.offset;
+      const timing = offset == null ? '' : offset === 0 ? ' · 0 ms' : ' · ' + Math.abs(offset) + ' ms ' + (offset < 0 ? 'early' : 'late');
+      const text = phase === 'playing' && now - lastFeedback < 620 ? run.feedback + timing : '';
       if (feedback.textContent !== text) feedback.textContent = text;
     }
-    draw(now, time);
+    stage.draw(now, songTime, cache?.cues ?? [], reduced() || !!menuView);
+    if (!menuView) draw(now, time);
   }
 
   function settingsMenu(home) {
@@ -582,7 +616,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       tone.disconnect();
     }
     current.gain?.disconnect();
-    $('rh-calibrate').textContent = 'Start calibration';
+    $('rh-calibrate').textContent = 'Calibrate';
   }
 
   function tapCalibration(event) {
@@ -606,8 +640,9 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       current.gain = context.createGain();
       current.gain.gain.value = 0.32;
       current.gain.connect(context.destination);
+      const first = context.currentTime + 0.7;
       for (let i = 0; i < 8; i++) {
-        const at = context.currentTime + 0.7 + i * 0.6;
+        const at = first + i * 0.6;
         const tone = context.createOscillator(), envelope = context.createGain();
         tone.frequency.value = i === 0 ? 1200 : 900;
         envelope.gain.setValueAtTime(0.001, at);
@@ -619,7 +654,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
         current.beats.push(at);
         current.tones.push(tone);
       }
-      $('rh-calibrate').textContent = 'Tap with the clicks';
+      $('rh-calibrate').textContent = 'Tap';
       $('rh-calibration-status').textContent = 'Listen for the first click.';
     } catch (error) {
       cancelCalibration();
@@ -640,6 +675,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     }
   }
 
+  motion.addEventListener('change', updateSettings);
   difficulty.addEventListener('change', updateRecord);
   $('rh-mode').addEventListener('click', loadGame);
   $('rh-home-settings').onclick = () => { prepare(); settingsMenu(true); };
@@ -662,6 +698,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   });
 
   return {
+    reducedEffects: reduced,
     isOpen: () => phase !== 'closed',
     updateRecord,
     notify(message) {

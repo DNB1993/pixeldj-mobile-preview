@@ -9,15 +9,20 @@ export const DIFFICULTIES = {
   easy:   { lanes: 3, windows: [0.075, 0.125, 0.185], chord: 0.09, gap: 0.45, sensitivity: 1.65, floor: 0.065, lead: 1.8 },
   normal: { lanes: 4, windows: [0.055, 0.095, 0.145], chord: 0.075, gap: 0.26, sensitivity: 1.32, floor: 0.045, lead: 1.55 },
   hard:   { lanes: 4, windows: [0.040, 0.070, 0.110], chord: 0.06, gap: 0.165, sensitivity: 1.20, floor: 0.035, lead: 1.3 },
-  expert: { lanes: 4, windows: [0.030, 0.055, 0.090], chord: 0.05, gap: 0.105, sensitivity: 1.02, floor: 0.024, lead: 1.15 },
+  expert: { lanes: 4, windows: [0.030, 0.055, 0.090], chord: 0.05, gap: 0.080, sensitivity: 1.02, floor: 0.024, lead: 1.15 },
 };
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
+export function inputTimestamp(stamp, now = performance.now(), origin = performance.timeOrigin) {
+  const relative = stamp > 1e12 ? stamp - origin : stamp;
+  return Number.isFinite(relative) && relative > 0 ? Math.min(relative, now) : now;
+}
+
 // In this clock, future input and animation timestamps share the output device's timeline.
 export function audibleContextTime(context, time = performance.now()) {
   const stamp = context.getOutputTimestamp?.();
-  if (stamp?.performanceTime > 0) {
+  if (Number.isFinite(stamp?.contextTime) && Number.isFinite(stamp.performanceTime) && stamp.performanceTime > 0) {
     return stamp.contextTime + (time - stamp.performanceTime) / 1000;
   }
   return context.currentTime - (context.baseLatency || 0) - (context.outputLatency || 0)
@@ -98,7 +103,7 @@ export function trackFingerprint(buffer) {
   return `${Math.round(buffer.duration * 100)}-${(hash >>> 0).toString(36)}`;
 }
 
-function analyze(buffer) {
+export function analyze(buffer) {
   const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i));
   const stride = Math.max(1, Math.floor(buffer.sampleRate / 16000));
   const rate = buffer.sampleRate / stride;
@@ -125,6 +130,7 @@ function analyze(buffer) {
     const changes = energies.map((energy, band) => Math.max(0, energy - previous[band]));
     frames.push({
       t: Math.max(0, (i - hop * stride / 2) / buffer.sampleRate),
+      bassRise: changes[0],
       flux: changes[0] * 1.5 + changes[1] + changes[2] * 0.9,
       band: changes.indexOf(Math.max(...changes)),
       bands: changes.filter((change) => change > 0.14).length,
@@ -136,7 +142,59 @@ function analyze(buffer) {
   return frames;
 }
 
-function findPeaks(frames, difficulty, duration) {
+// A grid is optional: only use a repeating pulse when the decoded audio supports it.
+// Refine period below the 10ms analysis hop so a long track cannot accumulate drift.
+const beatGridCache = new WeakMap();
+export function detectBeatGrid(frames, duration) {
+  if (beatGridCache.has(frames)) return beatGridCache.get(frames);
+  const grid = fitBeatGrid(frames, duration);
+  beatGridCache.set(frames, grid);
+  return grid;
+}
+function fitBeatGrid(frames, duration) {
+  if (duration < 12 || frames.length < 1200) return null;
+  const hop = (frames.at(-1).t - frames[0].t) / (frames.length - 1);
+  if (!(hop > 0)) return null;
+  const values = frames.map(f => Math.max(0, f.bassRise - 0.025));
+  const peaks = frames.filter((f,i) => i > 1 && i < frames.length - 2 &&
+    f.flux > 0.12 && f.flux >= frames[i-1].flux && f.flux > frames[i+1].flux);
+  if (peaks.length < 24) return null;
+  const scores = [];
+  for (let lag = Math.ceil(0.28 / hop); lag <= Math.floor(0.85 / hop); lag++) {
+    let xy=0,xx=0,yy=0;
+    for(let i=lag;i<values.length;i++) { const x=values[i],y=values[i-lag];xy+=x*y;xx+=x*x;yy+=y*y; }
+    scores.push({lag,score:xy/Math.sqrt(xx*yy || 1)});
+  }
+  const max = Math.max(...scores.map(x=>x.score));
+  if (max < 0.30) return null;
+  const candidates = scores.filter((x,i)=>x.score>=max*0.88 && x.score>=(scores[i-1]?.score??0) && x.score>=(scores[i+1]?.score??0));
+  const base = candidates[0];
+  if (!base) return null;
+  const weight = peaks.reduce((sum,p)=>sum+p.flux*p.flux,0);
+  let best=null;
+  for (const divisor of [1,2]) {
+    let fit=null;
+    for(let period=(base.lag-1)*hop;period<=(base.lag+1)*hop;period+=Math.min(0.00005,hop/150)) {
+      const step=period/divisor;
+      let c=0,s=0;
+      for(const p of peaks){const theta=2*Math.PI*p.t/step,w=p.flux*p.flux;c+=Math.cos(theta)*w;s+=Math.sin(theta)*w;}
+      const coherence=Math.hypot(c,s)/weight;
+      if(!fit||coherence>fit.confidence)fit={period,step,phase:((Math.atan2(s,c)*step/(2*Math.PI))%step+step)%step,confidence:coherence};
+    }
+    if(fit && (!best||fit.confidence>best.confidence+0.09))best=fit;
+  }
+  return best && best.confidence>=0.52 ? {...best,bpm:60/best.period,correlation:max} : null;
+}
+
+function alignedPeakTime(time, grid, subdivision) {
+  if (!grid) return time;
+  const step=grid.step/subdivision;
+  const target=grid.phase+Math.round((time-grid.phase)/step)*step;
+  // Keep the note near an audible transient; never invent a beat from silence.
+  return Math.abs(time-target)<=Math.min(0.042,step*0.36) ? target : null;
+}
+
+function findPeaks(frames, difficulty, duration, grid=null, subdivision=1) {
   const peaks = [];
   let average = 0, deviation = 0;
   for (let i = 2; i < frames.length - 2; i++) {
@@ -148,9 +206,11 @@ function findPeaks(frames, difficulty, duration) {
     if (frame.flux < Math.max(frames[i - 2].flux, frames[i - 1].flux, frames[i + 2].flux)
         || frame.flux <= frames[i + 1].flux) continue;
 
-    const peak = { ...frame, frame: i };
+    const aligned=alignedPeakTime(frame.t,grid,subdivision);
+    if(aligned===null || aligned<0.25 || aligned>duration-0.21)continue;
+    const peak = { ...frame, t:aligned, frame: i };
     const previous = peaks.at(-1);
-    if (!previous || frame.t - previous.t >= difficulty.gap) peaks.push(peak);
+    if (!previous || peak.t - previous.t >= difficulty.gap - 0.000001) peaks.push(peak);
     else if (frame.flux > previous.flux * 1.28) peaks[peaks.length - 1] = peak;
   }
   return peaks;
@@ -181,10 +241,16 @@ function sustainedEnd(frames, peak, limit) {
   return end - peak.t >= 0.33 ? end : null;
 }
 
-export function makeChart(buffer, level) {
+export function concertCues(frames, duration) {
+  return findPeaks(frames, DIFFICULTIES.normal, duration, detectBeatGrid(frames,duration)).map(({ t, flux, bassRise }) => ({
+    t, attack: Math.min(1, flux / 3), bass: Math.min(1, bassRise / 1.6),
+  }));
+}
+
+export function makeChart(buffer, level, frames = analyze(buffer)) {
   const difficulty = DIFFICULTIES[level];
-  const frames = analyze(buffer);
-  const peaks = findPeaks(frames, difficulty, buffer.duration);
+  const grid = detectBeatGrid(frames, buffer.duration);
+  const peaks = findPeaks(frames, difficulty, buffer.duration, grid, level === 'expert' ? 2 : 1);
   const taps = assignLanes(peaks, difficulty.lanes);
   if (level === 'easy') return taps;
 
@@ -205,7 +271,7 @@ export function makeChart(buffer, level) {
     const eligible = {
       chord: peak.bands >= 2,
       hold: !!end,
-      slide: advanced && gap >= 0.23 && gap <= 0.65,
+      slide: advanced && gap >= (level === 'expert' ? 0.165 : 0.23) && gap <= 0.65,
       roll: advanced && gap <= 0.32 && third && third.t - next.t <= 0.32,
     };
     const kind = Object.keys(used).filter((type) => eligible[type]).sort((a, b) => used[a] - used[b])[0];
@@ -271,6 +337,8 @@ export class RhythmRun {
   settle(note, points) {
     if (note.state === 'hit' || note.state === 'miss') return;
     this.active.delete(note);
+    this.judgment = { lane: note.to ?? note.lane, other: note.other, points,
+      offset: points ? Math.round(note.delta * 1000) : null };
     this.revision++;
     if (!points) {
       note.state = 'miss';
@@ -293,7 +361,7 @@ export class RhythmRun {
       this.powerProgress.set(note.power, completed);
       if (completed === 4) {
         this.boost = 6;
-        this.feedback = 'Power ×2';
+        this.feedback += ' · Power ×2';
       }
     }
   }
@@ -340,6 +408,7 @@ export class RhythmRun {
     }
     if (!closest) return;
     const points = this.grade(distance);
+    if (closest.delta === undefined || distance >= Math.abs(closest.delta)) closest.delta = t - closest.t;
     if (closest.type === 'chord') {
       closest.pressed ??= new Set();
       closest.pressed.add(lane);
@@ -361,6 +430,7 @@ export class RhythmRun {
   land(note, lane, t) {
     const distance = Math.abs(note.end - t);
     if (note.to !== lane || distance > this.window) return false;
+    if (distance >= Math.abs(note.delta)) note.delta = t - note.end;
     this.settle(note, Math.min(note.points, this.grade(distance)));
     return true;
   }
@@ -387,7 +457,7 @@ export class RhythmRun {
     for (const note of this.active) {
       if (note.type === 'chord') {
         note.pressed.clear();
-        note.points = undefined;
+        note.points = note.delta = undefined;
         note.state = 'pending';
         this.active.delete(note);
       } else {

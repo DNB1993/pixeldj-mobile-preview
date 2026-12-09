@@ -103,6 +103,85 @@ export function trackFingerprint(buffer) {
   return `${Math.round(buffer.duration * 100)}-${(hash >>> 0).toString(36)}`;
 }
 
+// A short Hann spectrum complements the beat clock's existing band envelopes.
+// Use the louder channel per window so opposite-phase stereo retains its attacks.
+function spectralAnalyzer(rate, channels) {
+  const size = 512, half = size / 2;
+  const rings = channels.map(() => new Float32Array(size));
+  const powers = new Float64Array(channels.length);
+  const real = new Float64Array(size), imag = new Float64Array(size);
+  const previous = new Float64Array(half);
+  const deltas = new Float64Array(half);
+  const cosine = [], sine = [], window = [], reversed = [];
+  for (let i = 0; i < size; i++) {
+    const angle = 2 * Math.PI * i / size;
+    cosine[i] = Math.cos(angle);
+    sine[i] = -Math.sin(angle);
+    window[i] = 0.5 - 0.5 * cosine[i];
+    reversed[i] = (reversed[i >> 1] >> 1) | ((i & 1) * half);
+  }
+  let cursor = 0;
+  return {
+    sample(channel, value) {
+      const ring = rings[channel];
+      powers[channel] += value * value - ring[cursor] ** 2;
+      ring[cursor] = value;
+      if (channel === rings.length - 1) cursor = (cursor + 1) % size;
+    },
+    measure() {
+      const ring = rings[powers[1] > powers[0] ? 1 : 0];
+      for (let i = 0; i < size; i++) {
+        real[reversed[i]] = ring[(cursor + i) % size] * window[i];
+      }
+      imag.fill(0);
+      for (let width = 2; width <= size; width *= 2) {
+        for (let start = 0; start < size; start += width) {
+          for (let j = 0; j < width / 2; j++) {
+            const a = start + j, b = a + width / 2, k = j * size / width;
+            const x = real[b] * cosine[k] - imag[b] * sine[k];
+            const y = real[b] * sine[k] + imag[b] * cosine[k];
+            real[b] = real[a] - x;
+            imag[b] = imag[a] - y;
+            real[a] += x;
+            imag[a] += y;
+          }
+        }
+      }
+      let bassPeak = 0, lowerMidPeak = 0;
+      const attackPower = [0, 0, 0];
+      let rise = 0;
+      let total = 0, midPower = 0, strongest = 1, midPeak = 0;
+      for (let k = 1; k < half; k++) {
+        const hz = k * rate / size;
+        const power = (real[k] ** 2 + imag[k] ** 2) / size ** 2;
+        const magnitude = Math.sqrt(power);
+        if (hz >= 40 && hz < 160) bassPeak = Math.max(bassPeak, magnitude);
+        if (hz >= 180 && hz < 380) lowerMidPeak = Math.max(lowerMidPeak, magnitude);
+        deltas[k] = Math.max(0, magnitude - previous[k]);
+        if (hz >= 180 && hz < 2400) {
+          midPower += power;
+          if (magnitude > previous[midPeak]) midPeak = k;
+        }
+        const band = hz < 180 ? 0 : hz < 2400 ? 1 : 2;
+        rise += deltas[k];
+        attackPower[band] += deltas[k] ** 2;
+        previous[k] = magnitude;
+        total += power;
+        if (hz < 4000 && magnitude > previous[strongest]) strongest = k;
+      }
+      if (midPeak && previous[midPeak] ** 2 > total * 0.035) strongest = midPeak;
+      const left = previous[strongest - 1], center = previous[strongest], right = previous[strongest + 1] || 0;
+      const offset = clamp((right - left) / (2 * (2 * center - left - right) || 1), -0.5, 0.5);
+      return { rise, attackPower, distinctBass: bassPeak > lowerMidPeak * 1.6, bin: strongest,
+        partials: Float32Array.from(previous.subarray(0, Math.min(half, Math.ceil(4000 * size / rate) + 2))),
+        pitch: (strongest + offset) * rate / size,
+        tone: Math.min(1, (left ** 2 + center ** 2 + right ** 2) /
+          ((strongest === midPeak ? midPower : total) || 1)), magnitude: center,
+        tonalRise: deltas[strongest] + deltas[strongest - 1] + (deltas[strongest + 1] || 0) };
+    },
+  };
+}
+
 export function analyze(buffer) {
   const channels = Array.from({ length: Math.min(2, buffer.numberOfChannels) }, (_, i) => buffer.getChannelData(i));
   const stride = Math.max(1, Math.floor(buffer.sampleRate / 16000));
@@ -110,6 +189,7 @@ export function analyze(buffer) {
   const hop = Math.round(rate * 0.01);
   const bassMix = 1 - Math.exp(-2 * Math.PI * 150 / rate);
   const midMix = 1 - Math.exp(-2 * Math.PI * 1800 / rate);
+  const spectrum = spectralAnalyzer(rate, channels);
   const filters = channels.map(() => ({ bass: 0, lowPass: 0 }));
   const frames = [];
   let bassEnergy = 0, midEnergy = 0, highEnergy = 0, count = 0;
@@ -117,6 +197,7 @@ export function analyze(buffer) {
   for (let i = 0; i < buffer.length; i += stride) {
     for (let channel = 0; channel < channels.length; channel++) {
       const value = channels[channel][i];
+      spectrum.sample(channel, value);
       const filter = filters[channel];
       filter.bass += bassMix * (value - filter.bass);
       filter.lowPass += midMix * (value - filter.lowPass);
@@ -130,6 +211,7 @@ export function analyze(buffer) {
     const changes = energies.map((energy, band) => Math.max(0, energy - previous[band]));
     frames.push({
       t: Math.max(0, (i - hop * stride / 2) / buffer.sampleRate),
+      ...spectrum.measure(),
       bassRise: changes[0],
       flux: changes[0] * 1.5 + changes[1] + changes[2] * 0.9,
       band: changes.indexOf(Math.max(...changes)),
@@ -157,7 +239,7 @@ function fitBeatGrid(frames, duration) {
   if (!(hop > 0)) return null;
   const values = frames.map(f => Math.max(0, f.bassRise - 0.025));
   const peaks = frames.filter((f,i) => i > 1 && i < frames.length - 2 &&
-    f.flux > 0.12 && f.flux >= frames[i-1].flux && f.flux > frames[i+1].flux);
+    f.flux > 0.12 && f.flux >= frames[i - 1].flux && f.flux > frames[i + 1].flux);
   if (peaks.length < 24) return null;
   const scores = [];
   for (let lag = Math.ceil(0.28 / hop); lag <= Math.floor(0.85 / hop); lag++) {
@@ -167,7 +249,7 @@ function fitBeatGrid(frames, duration) {
   }
   const max = Math.max(...scores.map(x=>x.score));
   if (max < 0.30) return null;
-  const candidates = scores.filter((x,i)=>x.score>=max*0.88 && x.score>=(scores[i-1]?.score??0) && x.score>=(scores[i+1]?.score??0));
+  const candidates = scores.filter((x,i)=>x.score>=max*0.88 && x.score>=(scores[i - 1]?.score??0) && x.score>=(scores[i + 1]?.score??0));
   const base = candidates[0];
   if (!base) return null;
   const weight = peaks.reduce((sum,p)=>sum+p.flux*p.flux,0);
@@ -186,120 +268,191 @@ function fitBeatGrid(frames, duration) {
   return best && best.confidence>=0.52 ? {...best,bpm:60/best.period,correlation:max} : null;
 }
 
-function alignedPeakTime(time, grid, subdivision) {
-  if (!grid) return time;
-  const step=grid.step/subdivision;
-  const target=grid.phase+Math.round((time-grid.phase)/step)*step;
-  // Keep the note near an audible transient; never invent a beat from silence.
-  return Math.abs(time-target)<=Math.min(0.042,step*0.36) ? target : null;
+const onsetCache = new WeakMap();
+const pitchDistance = (a, b) => Math.abs(Math.log2(a / b));
+
+function tonalLane(pitch) {
+  if (pitch < 160) return 0;
+  if (pitch < 400) return 1;
+  return pitch < 900 ? 2 : 3;
 }
 
-function findPeaks(frames, difficulty, duration, grid=null, subdivision=1) {
-  const peaks = [];
-  let average = 0, deviation = 0;
-  for (let i = 2; i < frames.length - 2; i++) {
-    const frame = frames[i];
-    average += 0.024 * (frame.flux - average);
-    deviation += 0.024 * (Math.abs(frame.flux - average) - deviation);
-    if (frame.t < 0.25 || frame.t > duration - 0.21 || frame.energy < 0.12) continue;
-    if (frame.flux < Math.max(difficulty.floor, average * difficulty.sensitivity + deviation * 0.3)) continue;
-    if (frame.flux < Math.max(frames[i - 2].flux, frames[i - 1].flux, frames[i + 2].flux)
-        || frame.flux <= frames[i + 1].flux) continue;
-
-    const aligned=alignedPeakTime(frame.t,grid,subdivision);
-    if(aligned===null || aligned<0.25 || aligned>duration-0.21)continue;
-    const peak = { ...frame, t:aligned, frame: i };
-    const previous = peaks.at(-1);
-    if (!previous || peak.t - previous.t >= difficulty.gap - 0.000001) peaks.push(peak);
-    else if (frame.flux > previous.flux * 1.28) peaks[peaks.length - 1] = peak;
+// All difficulties and stage cues read the same observed attacks. The labels are
+// mixture-level proxies: low thump, mid attack, bright tick, or pitched onset.
+function musicalEvents(frames) {
+  if (onsetCache.has(frames)) return onsetCache.get(frames);
+  const events = [];
+  const strengths = frames.map(f => Math.sqrt(f.rise * Math.max(0.02, f.flux)));
+  let background = 0;
+  for (let i = 2; i < frames.length - 4; i++) {
+    const f = frames[i], strength = strengths[i];
+    background += 0.025 * (strength - background);
+    if (strength < Math.max(0.012, background * 1.12) || f.energy < 0.12 ||
+        strength < strengths[i - 2] || strength < strengths[i - 1] ||
+        strength <= strengths[i + 1] || strength <= strengths[i + 2]) continue;
+    const [low, mid, high] = f.attackPower.map((power, band) =>
+      Math.sqrt(power + frames[i + 1].attackPower[band]));
+    const body = frames[i + 2];
+    const pitched = body.tone > 0.48 && body.magnitude > 0.003 &&
+      pitchDistance(body.pitch, frames[i + 3].pitch) < 0.15;
+    const bass = low > mid * 0.8 && low > high;
+    const bright = high > mid * 1.15 && high > low;
+    const melodic = pitched && !bright && !bass && body.pitch >= 150 &&
+      Math.max(f.tonalRise, frames[i + 1].tonalRise) > body.magnitude * 0.25;
+    const lane = melodic ? tonalLane(body.pitch) : bass ? 0 : bright ? 3 : 1;
+    events.push({ t: f.t, frame: i, strength, contrast: strength / Math.max(0.012, background),
+      pitch: body.pitch, pitched, melodic, lane, flux: f.flux, bassRise: f.bassRise,
+      layered: body.distinctBass && low > 0.009 && high > 0.008 && Math.min(low, high) > mid * 0.55 &&
+        Math.min(low, high) > Math.max(low, high) * 0.27,
+      other: lane === 0 || (lane !== 3 && high > low) ? 3 : 0 });
   }
-  return peaks;
+  onsetCache.set(frames, events);
+  return events;
 }
 
-function assignLanes(peaks, count) {
-  let previous = -1, sameLane = 0;
-  return peaks.map((peak, i) => {
-    let lane = Math.min(count - 1, peak.band + i % 2);
-    if (lane === previous && sameLane >= 1) lane = (lane + 1) % count;
-    sameLane = lane === previous ? sameLane + 1 : 0;
-    previous = lane;
-    return { type: 'tap', t: peak.t, lane };
-  });
-}
-
-function sustainedEnd(frames, peak, limit) {
-  if (limit - peak.t < 0.34) return null;
-  const threshold = Math.max(0.7, peak.energy * 0.53);
-  let end = peak.t;
-  let quietFrames = 0;
-  for (let i = peak.frame + 4; i < frames.length && frames[i].t <= limit; i++) {
-    if (frames[i].energy >= threshold) {
-      quietFrames = 0;
-      end = frames[i].t;
-    } else if (++quietFrames >= 5) break;
+function selectAttacks(frames, duration, level) {
+  const events = musicalEvents(frames);
+  const grid = detectBeatGrid(frames, duration);
+  const difficulty = DIFFICULTIES[level];
+  const step = grid && grid.step / (level === 'expert' ? 2 : 1);
+  const slots = step && Math.round(4 * grid.period / step);
+  const accents = new Float64Array(slots || 0);
+  const sectionLength = grid ? 8 * grid.period : 3;
+  const energy = new Float64Array(Math.ceil(duration / sectionLength) + 1);
+  const candidates = [];
+  const motif = new Map();
+  for (const e of events) {
+    if (e.t < 0.25 || e.t > duration - 0.21) continue;
+    const section = Math.floor(e.t / sectionLength);
+    energy[section] += e.strength;
+    const beat = step ? Math.round((e.t - grid.phase) / step) : 0;
+    const target = grid && grid.phase + beat * step;
+    const aligned = grid && Math.abs(target - e.t) <= Math.min(0.036, step * 0.34);
+    const slot = slots ? ((beat % slots) + slots) % slots : 0;
+    let recurrence = 0;
+    if (aligned) {
+      accents[slot] += e.strength;
+      // Reward an audible voice returning to its place in the previous phrase.
+      const key = slot * 4 + e.lane;
+      const prior = motif.get(key);
+      if (prior && beat - prior.beat === slots) recurrence = Math.min(prior.strength, e.strength) /
+        Math.max(prior.strength, e.strength);
+      if (!prior || prior.beat !== beat || prior.strength < e.strength) {
+        motif.set(key, { beat, strength: e.strength });
+      }
+    }
+    candidates.push({ ...e, t: aligned ? target : e.t, aligned, section, slot, recurrence });
   }
-  return end - peak.t >= 0.33 ? end : null;
+  const typicalAttack = median(candidates.map(e => e.strength)) || 0;
+  const typical = median(Array.from(energy).filter(x => x > 0)) || 1;
+  const maxAccent = Math.max(0.001, ...accents);
+  const eligible = [];
+  for (const e of candidates) {
+    const activity = clamp(energy[e.section] / typical, 0.45, 1.5);
+    if (e.t < 0.25 || e.t > duration - 0.21 ||
+        e.strength < difficulty.floor * 0.75 / Math.sqrt(activity) ||
+        e.contrast < difficulty.sensitivity / Math.sqrt(activity)) continue;
+    // Strong off-grid accents survive on their recorded timing.
+    if (grid && !e.aligned && (e.contrast < 3.5 || e.strength < 0.16)) continue;
+    // In a sparse section reserve the weaker subdivisions for the denser levels.
+    if (activity < 1 && e.strength < typicalAttack * (1 - activity) * difficulty.sensitivity &&
+        e.contrast < 4) continue;
+    const accent = e.aligned ? 1 + accents[e.slot] / maxAccent + 0.35 * e.recurrence : 0.9;
+    eligible.push({ ...e, weight: Math.sqrt(e.strength) * accent * Math.min(2, Math.sqrt(e.contrast)) });
+  }
+  // Weighted interval scheduling: compare whole playable sequences, including
+  // competing flams/ghost notes on either side of the prominent attack.
+  eligible.sort((a, b) => a.t - b.t);
+  const scores = [0], back = [], take = [];
+  let compatible = 0;
+  for (const [i, e] of eligible.entries()) {
+    while (compatible < i && e.t - eligible[compatible].t >= difficulty.gap - 1e-6) compatible++;
+    const score = scores[compatible] + e.weight;
+    take[i] = score > scores[i];
+    back[i] = compatible;
+    scores.push(Math.max(score, scores[i]));
+  }
+  const selected = [];
+  for (let n = eligible.length; n > 0;) {
+    const i = n - 1;
+    if (take[i]) selected.push(eligible[i]);
+    n = take[i] ? back[i] : i;
+  }
+  return selected.reverse();
+}
+
+function sustainedEnd(frames, event, limit) {
+  if (!(event.melodic || (event.pitched && event.pitch < 160)) || limit - event.t < 0.33) return null;
+  const start = frames[event.frame + 2];
+  let end = start.t;
+  for (let i = event.frame + 3; i < frames.length && frames[i].t <= limit; i++) {
+    const f = frames[i];
+    const bin = start.bin;
+    const magnitude = f.partials[bin];
+    // Follow the starting partial even when a drum overtakes it in the mix.
+    const sides = Math.max(f.partials[Math.max(0, bin - 2)], f.partials[bin + 2] || 0);
+    if (magnitude > Math.max(0.003, start.magnitude * 0.38, sides * 1.35)) end = f.t;
+    else if (f.t - end > 0.035) break;
+  }
+  return end - event.t >= 0.33 ? end : null;
+}
+
+function directionalPhrase(frames, first, next) {
+  if (!first.melodic || !next.melodic || Math.abs(next.lane - first.lane) !== 1 ||
+      pitchDistance(next.pitch, first.pitch) < 0.15) return false;
+  let voiced = 0, lastTone = frames[first.frame + 2].t;
+  for (let i = first.frame + 2; i < next.frame; i++) {
+    const f = frames[i];
+    if (f.magnitude > 0.004 && f.tone > 0.4 && pitchDistance(f.pitch, first.pitch) < 0.4) {
+      voiced++;
+      lastTone = f.t;
+    } else if (f.t - lastTone > 0.060) return false;
+  }
+  return voiced >= (next.frame - first.frame) * 0.55;
 }
 
 export function concertCues(frames, duration) {
-  return findPeaks(frames, DIFFICULTIES.normal, duration, detectBeatGrid(frames,duration)).map(({ t, flux, bassRise }) => ({
+  return selectAttacks(frames, duration, 'normal').map(({ t, flux, bassRise }) => ({
     t, attack: Math.min(1, flux / 3), bass: Math.min(1, bassRise / 1.6),
   }));
 }
 
 export function makeChart(buffer, level, frames = analyze(buffer)) {
   const difficulty = DIFFICULTIES[level];
-  const grid = detectBeatGrid(frames, buffer.duration);
-  const peaks = findPeaks(frames, difficulty, buffer.duration, grid, level === 'expert' ? 2 : 1);
-  const taps = assignLanes(peaks, difficulty.lanes);
-  if (level === 'easy') return taps;
-
+  const events = selectAttacks(frames, buffer.duration, level);
   const chart = [];
   const advanced = level === 'hard' || level === 'expert';
-  const used = { chord: 0, hold: 0, slide: 0, roll: 0 };
-  let lastPattern = -2;
-  let powerPhrases = 0;
-  for (let i = 0; i < taps.length; i++) {
-    const tap = taps[i], next = taps[i + 1], third = taps[i + 2], peak = peaks[i];
-    if (tap.t - lastPattern < 1.6) {
-      chart.push(tap);
-      continue;
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i], next = events[i + 1], third = events[i + 2];
+    const tap = { type: 'tap', t: e.t, lane: Math.min(difficulty.lanes - 1, e.lane) };
+    const gap = next ? next.t - e.t : Infinity;
+    // Let the lead carry through quieter subdivisions, but yield to a fresh accent.
+    let interrupt = i + 1;
+    if (e.melodic) {
+      while (interrupt < events.length && events[interrupt].t < e.t + 1.6 &&
+          events[interrupt].strength < e.strength * 0.8) interrupt++;
     }
-    const gap = next ? next.t - tap.t : Infinity;
-    const end = sustainedEnd(frames, peak, Math.min(tap.t + 0.85, buffer.duration - 0.20,
-      ((advanced ? taps[i + 3] : next)?.t ?? Infinity) - difficulty.windows[2]));
-    const eligible = {
-      chord: peak.bands >= 2,
-      hold: !!end,
-      slide: advanced && gap >= (level === 'expert' ? 0.165 : 0.23) && gap <= 0.65,
-      roll: advanced && gap <= 0.32 && third && third.t - next.t <= 0.32,
-    };
-    const kind = Object.keys(used).filter((type) => eligible[type]).sort((a, b) => used[a] - used[b])[0];
-    if (!kind) {
-      chart.push(tap);
-      continue;
-    }
-
-    used[kind]++;
-    lastPattern = tap.t;
-    if (kind === 'roll') {
-      chart.push(...taps.slice(i, i + 3).map((note) => ({ ...note, lane: tap.lane, type: 'roll' })));
-      i += 2;
-      lastPattern = third.t;
-    } else if (kind === 'slide') {
-      const to = tap.lane + (Math.sign(next.lane - tap.lane) || (tap.lane === difficulty.lanes - 1 ? -1 : 1));
-      chart.push({ ...tap, type: 'slide', to, end: next.t });
-      i++;
-      lastPattern = next.t;
-    } else if (kind === 'hold') {
+    const end = level !== 'easy' && sustainedEnd(frames, e, Math.min(e.t + 1.6,
+      buffer.duration - 0.20, (events[interrupt]?.t ?? Infinity) - 0.055));
+    if (end) {
       chart.push({ ...tap, type: 'hold', end });
-      while (taps[i + 1]?.t < end + difficulty.windows[2]) i++;
-      lastPattern = end;
+      while (events[i + 1]?.t < end + 0.055) i++;
+    } else if (advanced && third && gap <= 0.32 && Math.abs(third.t - next.t - gap) < gap * 0.17 &&
+        Math.min(e.strength, next.strength, third.strength) > 0.65 * Math.max(e.strength, next.strength, third.strength) &&
+        [e, next, third].every(hit => !hit.melodic && !hit.layered && hit.lane === e.lane)) {
+      for (const hit of [e, next, third]) chart.push({ ...tap, t: hit.t, type: 'roll' });
+      i += 2;
+    } else if (advanced && gap >= 0.165 && gap <= 0.55 && directionalPhrase(frames, e, next)) {
+      chart.push({ ...tap, type: 'slide', to: next.lane, end: next.t });
+      i++;
+    } else if (level !== 'easy' && e.layered) {
+      chart.push({ ...tap, type: 'chord', other: e.other });
     } else {
-      chart.push({ ...tap, type: 'chord', other: (tap.lane + (peak.band === 0 ? 2 : 1)) % difficulty.lanes });
+      chart.push(tap);
     }
   }
-
+  if (level === 'easy') return chart;
+  let powerPhrases = 0;
   let earliestPower = 7;
   for (let i = 0; i <= chart.length - 4; i++) {
     const phrase = chart.slice(i, i + 4);

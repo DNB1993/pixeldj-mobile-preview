@@ -1,9 +1,9 @@
 import {
   analyze, audibleContextTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs?v=8';
+} from './rhythm-engine.mjs?v=9';
 
-import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=8';
+import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=9';
 
 const $ = (id) => document.getElementById(id);
 const COUNTDOWN = 3;
@@ -215,6 +215,18 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     });
   }
 
+  async function prepareAnalysis(url, context, signal) {
+    if (cache?.url === url) return cache.cues;
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw new Error('The track could not be loaded.');
+    const buffer = await context.decodeAudioData(await response.arrayBuffer());
+    signal.throwIfAborted();
+    const frames = analyze(buffer);
+    const cues = concertCues(frames, buffer.duration);
+    cache = { url, buffer, frames, cues, fingerprint: trackFingerprint(buffer), charts: new Map() };
+    return cues;
+  }
+
   async function loadGame() {
     if (phase !== 'closed') return;
     track = getTrack();
@@ -237,14 +249,8 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       const context = await initAudio();
       if (task.signal.aborted) return;
       observeContext(context);
-      if (cache?.url !== track.url) {
-        const response = await fetch(track.url, { signal: task.signal });
-        if (!response.ok) throw new Error('The track could not be loaded.');
-        const buffer = await context.decodeAudioData(await response.arrayBuffer());
-        if (task.signal.aborted) return;
-        const frames = analyze(buffer);
-        cache = { url: track.url, buffer, frames, cues: concertCues(frames, buffer.duration), fingerprint: trackFingerprint(buffer), charts: new Map() };
-      }
+      await prepareAnalysis(track.url, context, task.signal);
+      if (task.signal.aborted) return;
       if (!cache.charts.has(level)) cache.charts.set(level, makeChart(cache.buffer, level, cache.frames));
       if (!cache.charts.get(level).length) throw new Error('No clear note onsets were found in this track.');
       load = null;
@@ -698,6 +704,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   });
 
   return {
+    prepareAnalysis,
     reducedEffects: reduced,
     isOpen: () => phase !== 'closed',
     updateRecord,

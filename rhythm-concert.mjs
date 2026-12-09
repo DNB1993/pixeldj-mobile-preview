@@ -1,14 +1,16 @@
 // Sample the most recent onset on the audible song timeline, including after a seek.
-export function lightEnvelope(cues, time, reduced) {
+export function latestCueIndex(cues, time) {
   let lo = 0, hi = cues.length;
-  if (!reduced) {
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (cues[mid].t <= time) lo = mid + 1;
-      else hi = mid;
-    }
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (cues[mid].t <= time) lo = mid + 1;
+    else hi = mid;
   }
-  const cue = cues[lo - 1];
+  return lo - 1;
+}
+
+export function lightEnvelope(cues, time, reduced) {
+  const cue = !reduced && cues[latestCueIndex(cues, time)];
   if (!cue) return { attack: 0, bass: 0 };
   const age = time - cue.t;
   return { attack: cue.attack * Math.exp(-age / 0.16), bass: cue.bass * Math.exp(-age / 0.38) };

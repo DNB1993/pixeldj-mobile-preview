@@ -1,10 +1,10 @@
-import {songSections,sectionAt,performanceReport} from './festival-tools.mjs?v=16';
+import {songSections,sectionAt,performanceReport} from './festival-tools.mjs?v=17';
 import {
   analyze, detectBeatGrid, audibleContextTime, correctedSongTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, makeMelodyChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs?v=12';
+} from './rhythm-engine.mjs?v=17';
 
-import { readChart, songIdentity } from './workshop-engine.mjs?v=12';
+import { readChart, songIdentity } from './workshop-engine.mjs?v=17';
 import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=16';
 
 const $ = (id) => document.getElementById(id);
@@ -294,7 +294,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       } else if (part === 'melody' && track.melodyChart) {
         chartKey = level + ':smart-v15';
         if (!cache.charts.has(chartKey)) {
-          const response = await fetch(track.melodyChart + '?v=15', {signal: task.signal});
+          const response = await fetch(track.melodyChart + '?v=17', {signal: task.signal});
           if (!response.ok) throw new Error('Instrumental chart could not be loaded. Try Full mix or Workshop.');
           const chart = await response.json();
           task.signal.throwIfAborted();

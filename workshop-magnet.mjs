@@ -43,7 +43,7 @@ export function adjustObject(note, changes, { duration, lanes = 4, magnet = {} }
 // Palette objects use the same timing and bounds as captured notes.
 export function createObject(type, t, lane, options) {
   const { duration, lanes=4, magnet={}, length=.5, other=lane+1 }=options;
-  if(!Number.isFinite(duration)||duration<=0||!Number.isInteger(lanes)||lanes<2||lanes>4||!Number.isFinite(lane))throw new Error('Invalid timeline bounds');
+  if(!Number.isFinite(duration)||duration<=0||!Number.isInteger(lanes)||lanes<2||lanes>5||!Number.isFinite(lane))throw new Error('Invalid timeline bounds');
   if(!['tap','hold','chord'].includes(type))throw new Error('Unknown object');
   const primary=Math.max(0,Math.min(lanes-1,Math.round(lane)));
   const note={type,lane:primary,t:0};

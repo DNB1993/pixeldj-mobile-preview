@@ -1,5 +1,5 @@
 // Music-aware anchors. Never invent a sound in a silent region.
-import { detectBeatGrid, musicalEvents, melodyMaster } from './rhythm-engine.mjs?v=14';
+import { detectBeatGrid, musicalEvents, melodyMaster } from './rhythm-engine.mjs?v=17';
 const bound=(x,a,b)=>Math.max(a,Math.min(b,x));
 export function buildMusicMap(buffer, frames, instrumental=[]) {
   const grid=detectBeatGrid(frames,buffer.duration);

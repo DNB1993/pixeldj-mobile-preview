@@ -417,3 +417,11 @@ body.workshop-open main {padding:0;max-width:none;overflow:hidden}
  #workshop.live #ws-ready{grid-template-rows:auto auto minmax(0,1fr)}
  #workshop.live #ws-timeline,#workshop.live #ws-pads{grid-row:3}
 }
+
+/* V17: equally sized five-track pads and production-grid controls. */
+#ws-pads{display:grid;grid-template-columns:repeat(var(--ws-lanes,4),minmax(0,1fr))}
+#ws-pads button{width:100%;min-width:0;overflow:hidden}
+#workshop[hidden]{display:none!important}
+#ws-timeline{touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+@media(max-width:430px){#workshop #ws-pads button{font-size:clamp(10px,2.9vw,14px);padding-inline:1px}.tap-pad small{font-size:clamp(9px,2.5vw,12px)}}
+@media(orientation:landscape) and (max-height:460px){#ws-pads{grid-template-columns:repeat(var(--ws-lanes,4),minmax(0,1fr))}}

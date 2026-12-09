@@ -1,8 +1,10 @@
+import {fiveTrackChart} from './timeline-grid.mjs?v=17';
 export const LANES = [
   { name: 'Green', key: 'D', color: '#53f294' },
   { name: 'Red', key: 'F', color: '#ff5a65' },
   { name: 'Yellow', key: 'J', color: '#ffe063' },
   { name: 'Blue', key: 'K', color: '#59b6ff' },
+  { name: 'Purple', key: 'L', color: '#c68aff' },
 ];
 
 export const DIFFICULTIES = {
@@ -10,6 +12,7 @@ export const DIFFICULTIES = {
   normal: { lanes: 4, windows: [0.055, 0.095, 0.145], chord: 0.075, gap: 0.26, sensitivity: 1.32, floor: 0.045, lead: 1.55 },
   hard:   { lanes: 4, windows: [0.040, 0.070, 0.110], chord: 0.06, gap: 0.165, sensitivity: 1.20, floor: 0.035, lead: 1.3 },
   expert: { lanes: 4, windows: [0.030, 0.055, 0.090], chord: 0.05, gap: 0.080, sensitivity: 1.02, floor: 0.024, lead: 1.15 },
+  five:   { lanes: 5, windows: [0.030, 0.055, 0.090], chord: 0.05, gap: 0.080, sensitivity: 1.02, floor: 0.024, lead: 1.15 },
 };
 
 export const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -427,6 +430,7 @@ export function concertCues(frames, duration) {
 }
 
 export function makeChart(buffer, level, frames = analyze(buffer)) {
+  if(level==='five')return fiveTrackChart(makeChart(buffer,'expert',frames),frames);
   const difficulty = DIFFICULTIES[level];
   const events = selectAttacks(frames, buffer.duration, level);
   const chart = [];
@@ -540,6 +544,7 @@ export function melodyMaster(buffer, frames = analyze(buffer), leadFrames = fram
 }
 
 export function makeMelodyChart(buffer, level, frames = analyze(buffer), leadFrames = frames) {
+  if(level==='five')return fiveTrackChart(makeMelodyChart(buffer,'expert',frames,leadFrames),frames);
   const d=DIFFICULTIES[level], lead=melodyMaster(buffer,frames,leadFrames);
   if(!lead.length)return makeChart(buffer,level,frames);
   const master=selectAttacks(frames,buffer.duration,'expert');

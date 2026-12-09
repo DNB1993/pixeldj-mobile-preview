@@ -54,7 +54,7 @@ export function simplifyPhrase(notes,start,end){
   return notes.filter(n=>!remove.has(n));
 }
 export function chartHealth(notes,duration){
-  let close=0,overlap=0;const laneCounts=[0,0,0,0];let longest=0;
+  let close=0,overlap=0;const laneCounts=[0,0,0,0,0];let longest=0;
   for(let i=0;i<notes.length;i++){
     const n=notes[i],prev=notes[i-1];laneCounts[n.lane]++;if(n.other!==undefined)laneCounts[n.other]++;
     if(prev){if(n.t-prev.t<.085)close++;if(n.t<(prev.end??prev.t)||n.t<=prev.t)overlap++;longest=Math.max(longest,n.t-prev.t);}
@@ -65,7 +65,7 @@ export function performanceReport(notes,sections){
   const hits=notes.filter(n=>n.state==='hit'),offsets=hits.map(n=>n.delta*1000).filter(Number.isFinite);
   const mean=offsets.length?offsets.reduce((a,b)=>a+b,0)/offsets.length:null;
   const abs=offsets.map(Math.abs).sort((a,b)=>a-b);
-  const lanes=[0,1,2,3].map(lane=>{
+  const lanes=[0,1,2,3,4].map(lane=>{
     const group=notes.filter(n=>n.lane===lane||n.other===lane);
     return {lane,total:group.length,hits:group.filter(n=>n.state==='hit').length};
   });

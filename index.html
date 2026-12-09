@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css?v=16">
+  <link rel="stylesheet" href="./pixel-dj.css?v=17">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V16</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V17</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -26,7 +26,7 @@
           <option value="easy">Easy · 3 lanes</option>
           <option value="normal" selected>Normal</option>
           <option value="hard">Hard</option>
-          <option value="expert">Expert</option>
+          <option value="expert">Expert · 4 tracks</option><option value="five">Festival · 5 tracks</option>
         </select>
         <select id="rh-part" aria-label="Musical part"><option value="melody" selected>Melody</option><option value="mix">Full mix</option><option value="custom">Custom</option></select><button id="rh-mode" class="primary">Play</button>
         <button id="rh-practice-home">Practice</button><button id="rh-home-settings">Settings</button>
@@ -83,7 +83,7 @@
         <div id="ws-palette" class="ws-row" role="group" aria-label="Note objects">
           <select id="ws-type" aria-label="Add object"><option value="navigate" selected>↔ Navigate</option><option value="edit">✎ Edit</option><option value="tap">＋ Tap</option><option value="hold">＋ Sustain</option><option value="chord">＋ Chord</option></select>
           <select id="ws-grid" aria-label="Placement grid"><option value="smart" selected>Smart snap</option><option value="0">Magnet off</option><option value="beat">Beat magnet</option><option value="half">Half beat</option><option value="notes">Note magnet</option><option value=".05">50 ms grid</option><option value=".1">100 ms grid</option></select>
-          <select id="ws-zoom" aria-label="Timeline zoom"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option></select>
+          <select id="ws-zoom" aria-label="Timeline zoom"><option value=".5">0.5 s</option><option value="1">1 s</option><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option><option value="16">16 s</option><option value="32">32 s</option><option value="64">64 s</option></select>
         </div>
         <div id="ws-phrasebar"><button id="ws-prev" aria-label="Previous phrase">‹</button><select id="ws-section" aria-label="Song phrase"></select><button id="ws-next" aria-label="Next phrase">›</button><button id="ws-loop" aria-label="Loop phrase">↻</button></div>
         <canvas id="ws-timeline" aria-label="Timeline. Swipe to navigate; select an object type to add notes. Drag notes to edit."></canvas>
@@ -173,6 +173,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=16"></script>
+  <script type="module" src="./pixel-dj.mjs?v=17"></script>
 </body>
 </html>

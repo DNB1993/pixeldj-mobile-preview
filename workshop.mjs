@@ -1,8 +1,9 @@
-import {songSections,sectionAt,waveform,rangeNotes,copyPhrase,pastePhrase,mirrorPhrase,simplifyPhrase,chartHealth} from './festival-tools.mjs?v=16';
-import { buildMusicMap, snapMusicNote, snapMusicChart } from './workshop-smart.mjs?v=14';
-import { adjustObject, createObject } from './workshop-magnet.mjs?v=12';
-import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=14';
-import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=12';
+import {gridLines,zoomWindow} from './timeline-grid.mjs?v=17';
+import {songSections,sectionAt,waveform,rangeNotes,copyPhrase,pastePhrase,mirrorPhrase,simplifyPhrase,chartHealth} from './festival-tools.mjs?v=17';
+import { buildMusicMap, snapMusicNote, snapMusicChart } from './workshop-smart.mjs?v=17';
+import { adjustObject, createObject } from './workshop-magnet.mjs?v=17';
+import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=17';
+import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=17';
 
 const $ = id => document.getElementById(id);
 const ws = name => $('ws-' + name);
@@ -13,13 +14,29 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
   let sections=[], wave=[], clipboard=null, loop=false, loopStart=0;
+  const pointers=new Map();let pinch=null,viewLeft=null,zoomValue=4;
   let drag, beatGrid, musicMap, songLevel, instrumental=[], capture = false, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
   const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
   const capturePosition = stamp => playing() ? clamp(correctedSongTime(playback,inputTimestamp(stamp),timingOffset()),captureFloor,limit) : position(inputTimestamp(stamp));
-  const span = () => Math.min(Number(ws("zoom").value) || 4, editor.target.duration);
-  const viewStart = t => clamp(t - span() / 2, 0, editor.target.duration - span());
+  const span = () => Math.min(zoomValue, editor.target.duration);
+  const viewStart = t => clamp(!playing()&&viewLeft!==null?viewLeft:t-span()/2,0,Math.max(0,editor.target.duration-span()));
+  function resetView(){viewLeft=null;drag=null;}
+  function setZoom(value){
+    zoomValue=value;
+    const select=ws('zoom'),key=String(+value.toFixed(3));
+    select.querySelector('option[data-custom]')?.remove();
+    const match=[...select.options].find(o=>Math.abs(Number(o.value)-value)<.0005);
+    if(match)select.value=match.value;
+    else{const opt=new Option(value.toFixed(value<2?2:1)+' s',key);opt.dataset.custom='true';select.add(opt);select.value=key;}
+  }
+  function zoomAt(fraction,ratio,original){
+    const current=original||{start:viewStart(position()),span:span()};
+    const f=clamp(fraction,0,1),anchor=current.anchor??current.start+current.span*f;
+    const result=zoomWindow({...current,duration:editor.target.duration,anchor,fraction:f,ratio});
+    setZoom(result.span);viewLeft=result.start;draw();
+  }
 
   function ensureMusicMap(){
     if(!musicMap){
@@ -62,7 +79,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     if(mode==='smart')ensureMusicMap();
     draw();
   };
-  ws('zoom').onchange=()=>{drag=null;draw();};
+  ws('zoom').onchange=()=>{resetView();setZoom(Number(ws('zoom').value));draw();};
 
   function draw() {
     if (!editor) return;
@@ -85,11 +102,15 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     for(let lane=0;lane<lanes;lane++){
       ctx.fillStyle=LANES[lane].color;ctx.globalAlpha=.055;ctx.fillRect(0,lane*row,w,row);ctx.globalAlpha=1;
     }
-    ctx.fillStyle = '#49434d';
-    for (let lane = 1; lane < lanes; lane++) ctx.fillRect(0, row * lane, w, 1);
-    for (let tick = Math.ceil(start); tick <= start + range; tick++) {
-      ctx.fillStyle='#49434d';ctx.fillRect(x(tick),0,1,h);
-      ctx.font='10px system-ui';ctx.fillStyle='#c9bfd1';ctx.fillText(tick+'s',x(tick)+3,12);
+    // Equal rows and integer-indexed subdivisions share one coordinate transform.
+    const grid=gridLines(start,range,w,beatGrid);
+    for (let lane = 1; lane < lanes; lane++){
+      ctx.fillStyle='#62576c';ctx.fillRect(0,Math.round(row*lane),w,1);
+    }
+    for(const line of grid.lines){
+      ctx.fillStyle=line.major?'#806897':line.beat?'#524660':'#383041';
+      ctx.fillRect(Math.round(line.x),0,line.major?2:1,h);
+      if(line.major){ctx.font='10px system-ui';ctx.fillStyle='#dec5f4';ctx.fillText(line.label,Math.round(line.x)+3,11);}
     }
     // Real audio envelope behind notes, with phrase borders and the musical ruler.
     ctx.fillStyle='#b4a1d7';ctx.globalAlpha=.12;
@@ -103,23 +124,19 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       ctx.fillStyle='#bfa5ec';ctx.globalAlpha=.55;ctx.fillRect(x(phrase.start),0,2,h);
       ctx.globalAlpha=1;ctx.font='10px system-ui';ctx.fillText(phrase.label,x(phrase.start)+4,24);
     }
-    const snap=magnet(selected);
-    if(snap.step>0){
-      ctx.fillStyle='#67567b';
-      const step=snap.step, phase=snap.phase||0;
-      for(let tick=phase+Math.ceil((start-phase)/step)*step;tick<=start+range;tick+=step)ctx.fillRect(x(tick),0,1,h);
-    }
+    // Magnetic audio targets are small ruler ticks, not additional grid lines.
     if(ws('grid').value==='smart'&&musicMap){
       for(const a of musicMap.anchors){
         if(a.t<start)continue;if(a.t>start+range)break;
-        ctx.fillStyle=a.kind==='instrument'||a.kind==='melody'?'#a987db':a.kind==='release'?'#6c8b88':'#51445e';
-        ctx.globalAlpha=a.kind==='grid'?.28:.45;ctx.fillRect(x(a.t),0,1,h);
+        if(a.kind==='grid')continue;
+        ctx.fillStyle=a.kind==='instrument'||a.kind==='melody'?'#c8a0ff':a.kind==='release'?'#80bfae':'#826f9c';
+        ctx.globalAlpha=.7;ctx.fillRect(Math.round(x(a.t)),13,2,a.kind==='instrument'?6:3);
       }ctx.globalAlpha=1;
     }
     ctx.font = '11px system-ui';
     LANES.slice(0, lanes).forEach(({ key, color }, lane) => {
       ctx.fillStyle = color;
-      ctx.fillText(key, 5, row * (lane + .5) + 4);
+      ctx.fillText(String(lane+1)+' · '+key, 5, row * (lane + .5) + 4);
     });
     const visible=editor.notes.filter(n=>!(drag?.preview&&drag.note===n));
     if(drag?.preview)visible.push(drag.preview);
@@ -233,6 +250,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     try {
       await initAudio();
       if (task !== session || document.hidden) return;
+      resetView();
       capture = record;
       ws("edit").hidden = true;
       if (range) {
@@ -285,7 +303,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     playback?.dispose();
     editor = playback = selected = task = null;
     starting = false;
-    drag = null;
+    drag = null;pointers.clear();pinch=null;viewLeft=null;
     held.clear();
     completed = [];
     ws('edit').hidden = true;
@@ -323,10 +341,11 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
         if (context.state !== 'running') pause('Audio interrupted.');
       }, { signal: session.signal });
       lanes = DIFFICULTIES[level].lanes;
+      screen.style.setProperty('--ws-lanes',lanes);
       limit = buffer.duration;
       ws('from').value = 0;
       ws('to').value = ws('seek').max = limit;
-      ws('grid').value = 'smart';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;musicMap=undefined;instrumental=[];songLevel=null;ws('load-level').hidden=true;
+      ws('grid').value = 'smart';ws('type').value='navigate';resetView();pointers.clear();pinch=null;setZoom(4);beatGrid=undefined;musicMap=undefined;instrumental=[];songLevel=null;ws('load-level').hidden=true;
       if(track.melodyChart){
         try{
           const res=await fetch(track.melodyChart,{signal:session.signal});
@@ -347,7 +366,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       for(const name of ['lane','other'])ws(name).replaceChildren(...LANES.slice(0,lanes).map((l,i)=>new Option(l.name,i)));
       ws('pads').replaceChildren(...LANES.slice(0, lanes).map(({ name, color }, lane) => {
         const pad = document.createElement('button');
-        pad.textContent = LANES[lane].key + ' · ' + name;
+        pad.textContent = String(lane+1)+' · '+name;
         pad.style.setProperty('--lane', color);
         pad.onpointerdown = e => {
           if (e.button !== 0) return;
@@ -399,7 +418,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   function jump(i){
     if(!editor||playing())return;
     const p=sections[Math.max(0,Math.min(sections.length-1,i))];if(!p)return;
-    playback.position=p.start;draw();
+    resetView();playback.position=p.start;draw();
   }
   ws('section').onchange=()=>jump(Number(ws('section').value));
   ws('prev').onclick=()=>jump(Number(ws('section').value)-1);
@@ -424,7 +443,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     return [...rest,...snapMusicChart(group,ensureMusicMap(),{min:a,max:b,neighbors:rest})].sort((a,b)=>a.t-b.t);
   },'Range snapped · Undo available');
   ws('use-phrase').onclick=()=>{const p=sectionAt(sections,position());ws('from').value=p.start;ws('to').value=p.end;reportHealth();};
-  ws('type').onchange = () => {drag=null;draw();say(ws('type').value==='navigate'?'Navigate · swipe or tap to seek':ws('type').value==='edit'?'Edit · drag objects; swipe empty space to navigate':'Tap to add · swipe empty space to navigate');};
+  ws('type').onchange = () => {drag=null;draw();say(ws('type').value==='navigate'?'Navigate · swipe to seek · pinch to zoom':ws('type').value==='edit'?'Edit · drag objects; swipe empty space to navigate':'Tap to add · swipe empty space to navigate');};
   ws('more').onclick = () => {ws('edit').hidden=false;};
   ws('tools-close').onclick = () => {ws('edit').hidden=true;};
   for(const button of ws('tool-tabs').querySelectorAll('button'))button.onclick=()=>{
@@ -435,12 +454,12 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   ws('seek').oninput = e => {
     const value = Number(e.target.value);
     pause();
-    playback.position = value;
+    resetView();playback.position = value;
     draw();
   };
   ws('notes').onchange = e => {
     selected = editor.notes[e.target.value];
-    if (selected) playback.position = clamp(selected.t, 0, limit);
+    if (selected) {resetView();playback.position = clamp(selected.t, 0, limit);}
     refresh();
   };
   function point(e, start) {
@@ -452,14 +471,23 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   }
 
   timeline.onpointerdown = e => {
-    if (!editor || playing() || e.button !== 0 || drag) return;
+    if (!editor || playing() || e.button !== 0) return;
+    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(e.isTrusted)timeline.setPointerCapture(e.pointerId);
+    if(pointers.size===2){
+      const [a,b]=[...pointers.values()],rect=timeline.getBoundingClientRect();
+      const fraction=clamp(((a.x+b.x)/2-rect.left)/rect.width,0,1);
+      const start=viewStart(position()),width=span();
+      pinch={distance:Math.max(8,Math.hypot(a.x-b.x,a.y-b.y)),start,span:width,anchor:start+width*fraction};
+      drag=null;draw();return;
+    }
+    if(pinch||pointers.size>1||drag)return;
     const start = viewStart(position()), { t, lane } = point(e, start);
     const margin = 12 / timeline.clientWidth * span();
     const note = editor.notes.find(n => (n.lane === lane || n.other === lane)
       && n.t <= t + margin && (n.end ?? n.t) >= t - margin);
     const resize=note?.type==='hold'&&Math.abs(note.end-t)<margin&&Math.abs(note.end-t)<Math.abs(note.t-t);
-    drag = { id: e.pointerId, start, note, t, lane, x: e.clientX, y:e.clientY, cursor:position(), resize, kind:note&&ws('type').value!=='navigate'?'object':'pending', moved:false };
-    if (e.isTrusted) timeline.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, start, note, t, lane, x: e.clientX, y:e.clientY, cursor:position(), viewLeft, resize, kind:note&&ws('type').value!=='navigate'?'object':'pending', moved:false };
     if (note && drag.kind==='object') { selected = note; refresh(resize?'Drag the tail to resize.':'Drag to move this object.'); }
   };
   function preview(e, origin) {
@@ -471,23 +499,37 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     return next;
   }
   timeline.onpointermove=e=>{
+    if(pointers.has(e.pointerId))pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pinch){
+      if(pointers.size>=2){
+        const [a,b]=[...pointers.values()],rect=timeline.getBoundingClientRect();
+        const fraction=clamp(((a.x+b.x)/2-rect.left)/rect.width,0,1);
+        zoomAt(fraction,Math.hypot(a.x-b.x,a.y-b.y)/pinch.distance,pinch);
+      }return;
+    }
     if(drag?.id!==e.pointerId||playing())return;
     if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7)drag.moved=true;
     if(drag.kind!=='object' && drag.moved){
       drag.kind='pan';
-      playback.position=clamp(drag.cursor-(e.clientX-drag.x)/timeline.clientWidth*span(),0,limit);
+      const delta=-(e.clientX-drag.x)/timeline.clientWidth*span();
+      if(drag.viewLeft!==null)viewLeft=clamp(drag.viewLeft+delta,0,Math.max(0,limit-span()));
+      playback.position=clamp(drag.cursor+delta,0,limit);
       draw();return;
     }
     if(drag.kind==='object'&&drag.note&&drag.moved)try{drag.preview=preview(e,drag);draw();}catch{}
   };
   timeline.onpointerup = e => {
+    pointers.delete(e.pointerId);
+    if(pinch){if(!pointers.size)pinch=null;drag=null;draw();return;}
     if (drag?.id !== e.pointerId) return;
     const origin=drag;drag=null;
     if(playing())return;
     const {t,lane}=point(e,origin.start);
     if(origin.kind!=='object'){
       if(origin.moved || Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>7){
-        playback.position=clamp(origin.cursor-(e.clientX-origin.x)/timeline.clientWidth*span(),0,limit);
+        const delta=-(e.clientX-origin.x)/timeline.clientWidth*span();
+        if(origin.viewLeft!==null)viewLeft=clamp(origin.viewLeft+delta,0,Math.max(0,limit-span()));
+        playback.position=clamp(origin.cursor+delta,0,limit);
         draw();return;
       }
       playback.position=t;
@@ -503,7 +545,20 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       }catch(error){refresh(error.message);}
     }else{playback.position=origin.note.t;refresh();}
   };
-  timeline.onpointercancel=timeline.onlostpointercapture=e=>{if(drag?.id===e.pointerId){drag=null;draw();}};
+  timeline.onpointercancel=timeline.onlostpointercapture=e=>{
+    pointers.delete(e.pointerId);if(pinch&&!pointers.size)pinch=null;
+    if(drag?.id===e.pointerId){drag=null;draw();}
+  };
+  timeline.addEventListener('wheel',e=>{
+    if(!editor||playing())return;
+    e.preventDefault();const rect=timeline.getBoundingClientRect();
+    if(e.ctrlKey||e.metaKey)zoomAt((e.clientX-rect.left)/rect.width,Math.exp(-e.deltaY*.006));
+    else{
+      const delta=(e.deltaX||e.deltaY)/rect.width*span();
+      viewLeft=clamp(viewStart(position())+delta,0,Math.max(0,limit-span()));draw();
+    }
+  },{passive:false});
+  timeline.ondblclick=e=>{e.preventDefault();};
   function move(t,lane=selected.lane,snap=true){
     try{change(selected,{t,lane},snap);}catch(error){say(error.message);}
   }

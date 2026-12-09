@@ -1,5 +1,5 @@
-import { createWorkshop } from './workshop.mjs?v=14';
-import { createRhythmGame } from './rhythm-game.mjs?v=12';
+import { createWorkshop } from './workshop.mjs?v=15';
+import { createRhythmGame } from './rhythm-game.mjs?v=15';
 
 import { audibleContextTime } from './rhythm-engine.mjs?v=12';
 import { latestCueIndex } from './rhythm-concert.mjs?v=10';
@@ -259,7 +259,7 @@ for (const button of modes) {
   });
 }
 
-fetch('./library.json?v=12')
+fetch('./library.json?v=15')
   .then((response) => {
     if (!response.ok) throw new Error('Library unavailable.');
     return response.json();

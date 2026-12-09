@@ -11,7 +11,7 @@ const seconds = t => t.toFixed(3) + ' s';
 export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay, timingOffset = () => 0, prepare = () => {} }) {
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
-  let drag, beatGrid, musicMap, instrumental=[], capture = false, captureFloor = 0, completed = [];
+  let drag, beatGrid, musicMap, songLevel, instrumental=[], capture = false, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
   const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
@@ -304,11 +304,18 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       limit = buffer.duration;
       ws('from').value = 0;
       ws('to').value = ws('seek').max = limit;
-      ws('grid').value = 'smart';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;musicMap=undefined;instrumental=[];
+      ws('grid').value = 'smart';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;musicMap=undefined;instrumental=[];songLevel=null;ws('load-level').hidden=true;
       if(track.melodyChart){
         try{
           const res=await fetch(track.melodyChart,{signal:session.signal});
-          if(res.ok){const data=await res.json();if(data.song===track.url&&Math.abs(data.duration-buffer.duration)<.025)instrumental=data.charts?.expert||[];}
+          if(res.ok){
+            const data=await res.json();
+            if(data.song===track.url&&Math.abs(data.duration-buffer.duration)<.025){
+              instrumental=data.charts?.expert||[];
+              const notes=(data.charts?.[level]||[]).map(({source,...n})=>n);
+              try{validateNotes(notes,target);if(notes.length){songLevel=notes;ws('load-level').hidden=false;}}catch{}
+            }
+          }
         }catch(e){if(session.signal.aborted)throw e;}
       }
       session.signal.throwIfAborted();
@@ -457,6 +464,13 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     if(other===selected.lane){refresh('Choose a different chord lane.');return;}
     const next={...selected,other};
     editor.edit(editor.notes.map(n=>n===selected?next:n));selected=next;refresh();
+  };
+  ws('load-level').onclick=()=>{
+    if(!songLevel)return;
+    if(editor.notes.length&&!confirm('Replace the current draft with the built-in song level? Undo is available.'))return;
+    editor.edit(songLevel.map(n=>({...n})));
+    selected=null;playback.position=0;ws('edit').hidden=true;
+    refresh('Song level loaded · '+editor.notes.length+' notes · Save to keep your edits');
   };
   ws('snap').onclick=()=>{
     if(!editor.notes.length)return say('No notes to snap.');

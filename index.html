@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css?v=14">
+  <link rel="stylesheet" href="./pixel-dj.css?v=15">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V14</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V15</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -94,7 +94,7 @@
           <div class="ws-row" id="ws-tool-tabs"><button data-tool="note" aria-pressed="true">Object</button><button data-tool="range">Range</button><button data-tool="files">Files</button></div>
           <div id="ws-tool-note">
           <div class="ws-row"><select id="ws-notes" aria-label="Select note"></select></div>
-          <div class="ws-row"><button id="ws-earlier">−10 ms</button><button id="ws-later">+10 ms</button><button id="ws-move">Move to cursor</button><button id="ws-snap">Snap all</button></div>
+          <div class="ws-row"><button id="ws-earlier">−10 ms</button><button id="ws-later">+10 ms</button><button id="ws-move">Move to cursor</button><button id="ws-snap">Snap all</button><button id="ws-load-level" hidden>Load song level</button></div>
           <div class="ws-row" id="ws-properties" hidden>
             <label>Lane <select id="ws-lane" aria-label="Object lane"></select></label>
             <label id="ws-tail-label" hidden>Length (s) <input id="ws-length" type="number" min=".025" step=".01" aria-label="Sustain length"></label>
@@ -168,6 +168,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=14"></script>
+  <script type="module" src="./pixel-dj.mjs?v=15"></script>
 </body>
 </html>

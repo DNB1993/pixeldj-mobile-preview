@@ -88,7 +88,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
 
   function recordKey(id, level, mode, revision) {
     if (mode === 'custom') return 'pixeldj.record.custom.v1:' + JSON.stringify([id, level, revision]);
-    return `pixeldj.record.v1:${id}:${level}${mode === 'melody' ? ':melody-v10' : mode === 'stem' ? ':melody-stem-v12' : ''}`;
+    return `pixeldj.record.v1:${id}:${level}${mode === 'melody' ? ':melody-v10' : mode === 'stem' ? ':melody-smart-v15' : ''}`;
   }
 
   function setPhase(value) {
@@ -289,9 +289,9 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
         cache.charts.set(chartKey, chart.notes);
         runRecordKey = recordKey(song, level, part, chart.revision);
       } else if (part === 'melody' && track.melodyChart) {
-        chartKey = level + ':stem-v12';
+        chartKey = level + ':smart-v15';
         if (!cache.charts.has(chartKey)) {
-          const response = await fetch(track.melodyChart + '?v=12', {signal: task.signal});
+          const response = await fetch(track.melodyChart + '?v=15', {signal: task.signal});
           if (!response.ok) throw new Error('Instrumental chart could not be loaded. Try Full mix or Workshop.');
           const chart = await response.json();
           task.signal.throwIfAborted();
@@ -312,7 +312,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
           }
           cache.charts.set(chartKey,notes);
         }
-        $('rh-difficulty').textContent = level + ' · Instrumental melody';
+        $('rh-difficulty').textContent = level + ' · Smart-locked melody';
         runRecordKey = recordKey(track.url,level,'stem');
       } else {
         if (!cache.charts.has(chartKey)) cache.charts.set(chartKey, (part === "melody" ? makeMelodyChart : makeChart)(cache.buffer, level, cache.frames));

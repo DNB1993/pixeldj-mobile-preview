@@ -10,7 +10,7 @@ const seconds = t => t.toFixed(3) + ' s';
 export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay, timingOffset = () => 0, prepare = () => {} }) {
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
-  let drag, beatGrid, captureFloor = 0, completed = [];
+  let drag, beatGrid, capture = false, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
   const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
@@ -48,7 +48,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
 
   function draw() {
     if (!editor) return;
-    const t = position(), start = drag?.start ?? viewStart(t), range = span();
+    const t = position(), start = drag?.kind === "pan" ? viewStart(t) : drag?.start ?? viewStart(t), range = span();
     ws('time').textContent = seconds(t);
     ws('seek').value = t;
     const w = timeline.clientWidth, h = timeline.clientHeight;
@@ -61,9 +61,16 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     ctx.clearRect(0, 0, w, h);
     const x = time => (time - start) * w / range;
     const row = h / lanes;
+    // Full-size lane surfaces, time ruler and playhead.
+    for(let lane=0;lane<lanes;lane++){
+      ctx.fillStyle=LANES[lane].color;ctx.globalAlpha=.055;ctx.fillRect(0,lane*row,w,row);ctx.globalAlpha=1;
+    }
     ctx.fillStyle = '#49434d';
     for (let lane = 1; lane < lanes; lane++) ctx.fillRect(0, row * lane, w, 1);
-    for (let tick = Math.ceil(start); tick <= start + range; tick++) ctx.fillRect(x(tick), 0, 1, h);
+    for (let tick = Math.ceil(start); tick <= start + range; tick++) {
+      ctx.fillStyle='#49434d';ctx.fillRect(x(tick),0,1,h);
+      ctx.font='10px system-ui';ctx.fillStyle='#c9bfd1';ctx.fillText(tick+'s',x(tick)+3,12);
+    }
     const snap=magnet(selected);
     if(snap.step>0){
       ctx.fillStyle='#67567b';
@@ -81,7 +88,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       if ((note.end ?? note.t) < start || note.t > start + range) continue;
       const head=x(note.t), tail=x(note.end??note.t);
       const active=note===selected||note===drag?.preview;
-      const height=Math.min(20,row*.48);
+      const height=Math.min(34,row*.52);
       if(note.type==='chord'){
         ctx.strokeStyle='#e5d7f5';ctx.lineWidth=3;
         ctx.beginPath();ctx.moveTo(head,row*(note.lane+.5));ctx.lineTo(head,row*(note.other+.5));ctx.stroke();
@@ -128,7 +135,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     }
     try { validateNotes(editor.notes, editor.target); }
     catch (error) { message = error.message; }
-    say(message || (playing() ? 'Recording · tap or hold the pads' : editor.dirty ? 'Unsaved edits · ' + editor.notes.length + ' notes' : 'Choose an object or press Play / record. Tap the colored lanes with the melody.'));
+    say(message || (playing() ? (capture ? 'Recording · tap or hold the pads' : 'Listening · no notes recorded') : editor.dirty ? 'Unsaved edits · ' + editor.notes.length + ' notes' : 'Navigate freely · choose + Tap, Sustain or Chord to add.'));
     draw();
   }
 
@@ -159,8 +166,11 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     editor.endRange();
     captureFloor = 0;
     cancelAnimationFrame(frame);
-    screen.classList.remove('live');
-    ws('play').textContent = '● Play / record';
+    screen.classList.remove('live','listening');
+    capture = false;
+    ws('play').textContent = '● Record';
+    ws('listen').textContent = '▶ Listen';
+    ws('listen').disabled = ws('play').disabled = false;
     ws('rate').disabled = false;
     limit = editor.target.duration;
     refresh(message);
@@ -173,13 +183,15 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     frame = requestAnimationFrame(tick);
   }
 
-  async function start(range) {
+  async function start(range, record = true) {
     if (!editor || starting || playing()) return;
     const session = task;
     starting = true;
     try {
       await initAudio();
       if (task !== session || document.hidden) return;
+      capture = record;
+      ws("edit").hidden = true;
       if (range) {
         editor.beginRange(...range);
         playback.position = range[0];
@@ -188,8 +200,11 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       playback.start(0, Number(ws('rate').value));
       captureFloor = playback.position;
       screen.classList.add('live');
-      screen.scrollTop = 0;
-      ws('play').textContent = 'Pause';
+      screen.classList.toggle('listening',!capture);
+      ws('play').textContent = capture ? 'Ⅱ Pause' : '● Record';
+      ws('listen').textContent = capture ? '▶ Listen' : 'Ⅱ Pause';
+      ws('play').disabled = !capture;
+      ws('listen').disabled = capture;
       ws('rate').disabled = true;
       refresh();
       tick();
@@ -202,7 +217,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   }
 
   function down(id, lane, stamp) {
-    if (held.has(id)) return;
+    if (held.has(id) || !playing() || !capture) return;
     const t = capturePosition(stamp);
     if (t >= limit) return say('Move the cursor before the end to add a note.');
     held.set(id, { t, lane });
@@ -229,6 +244,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     drag = null;
     held.clear();
     completed = [];
+    ws('edit').hidden = true;
     screen.hidden = true;
     $('dashboard').hidden = false;
     document.body.classList.remove('workshop-open');
@@ -266,7 +282,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       limit = buffer.duration;
       ws('from').value = 0;
       ws('to').value = ws('seek').max = limit;
-      ws('grid').value = '0';ws('type').value='tap';ws('zoom').value='4';beatGrid=undefined;
+      ws('grid').value = '0';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;
       for(const name of ['lane','other'])ws(name).replaceChildren(...LANES.slice(0,lanes).map((l,i)=>new Option(l.name,i)));
       ws('pads').replaceChildren(...LANES.slice(0, lanes).map(({ name, color }, lane) => {
         const pad = document.createElement('button');
@@ -280,7 +296,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
         pad.onpointerup = e => up(e.pointerId, e.timeStamp, false);
         pad.onpointercancel = pad.onlostpointercapture = e => up(e.pointerId, e.timeStamp, true);
         pad.onclick = e => {
-          if (!e.detail && !playing() && !e.pointerType) place(lane, playback.position);
+          if (!e.detail && !playing() && !e.pointerType && ['tap','hold','chord'].includes(ws('type').value)) place(lane, playback.position);
         };
         return pad;
       }));
@@ -290,6 +306,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   }
 
   function place(lane, t) {
+    if (!["tap","hold","chord"].includes(ws("type").value)) return;
     if (t >= limit) return say('Move the cursor before the end to add a note.');
     const note = createObject(ws('type').value,t,lane,options());
     selected = note;
@@ -298,7 +315,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   }
 
   function laneKey(event, pressed) {
-    if (!editor || event.ctrlKey || event.altKey || event.metaKey ||
+    if (!editor || !ws('edit').hidden || event.ctrlKey || event.altKey || event.metaKey ||
         event.target.closest?.('input, select, textarea')) return;
     const lane = LANES.slice(0, lanes).findIndex(l => event.code === 'Key' + l.key);
     if (lane < 0) return;
@@ -312,6 +329,14 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   ws('open').onclick = open;
   ws('back').onclick = close;
   ws('play').onclick = () => playing() ? pause() : start();
+  ws('listen').onclick = () => playing() ? pause() : start(undefined,false);
+  ws('type').onchange = () => {drag=null;draw();say(ws('type').value==='navigate'?'Navigate · swipe or tap to seek':ws('type').value==='edit'?'Edit · drag objects; swipe empty space to navigate':'Tap to add · swipe empty space to navigate');};
+  ws('more').onclick = () => {ws('edit').hidden=false;};
+  ws('tools-close').onclick = () => {ws('edit').hidden=true;};
+  for(const button of ws('tool-tabs').querySelectorAll('button'))button.onclick=()=>{
+    for(const b of ws('tool-tabs').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
+    for(const tab of ['note','range','files'])ws('tool-'+tab).hidden=tab!==button.dataset.tool;
+  };
   ws('seek').oninput = e => {
     const value = Number(e.target.value);
     pause();
@@ -338,9 +363,9 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     const note = editor.notes.find(n => (n.lane === lane || n.other === lane)
       && n.t <= t + margin && (n.end ?? n.t) >= t - margin);
     const resize=note?.type==='hold'&&Math.abs(note.end-t)<margin&&Math.abs(note.end-t)<Math.abs(note.t-t);
-    drag = { id: e.pointerId, start, note, t, lane, x: e.clientX, resize };
+    drag = { id: e.pointerId, start, note, t, lane, x: e.clientX, y:e.clientY, cursor:position(), resize, kind:note&&ws('type').value!=='navigate'?'object':'pending', moved:false };
     if (e.isTrusted) timeline.setPointerCapture(e.pointerId);
-    if (note) { selected = note; refresh(resize?'Drag the tail to resize.':'Drag to move this object.'); }
+    if (note && drag.kind==='object') { selected = note; refresh(resize?'Drag the tail to resize.':'Drag to move this object.'); }
   };
   function preview(e, origin) {
     const {t,lane}=point(e,origin.start);
@@ -349,16 +374,31 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       : adjustObject(origin.note,{t:origin.note.t+t-origin.t,lane:origin.note.lane+lane-origin.lane},options(origin.note));
   }
   timeline.onpointermove=e=>{
-    if(drag?.id!==e.pointerId||!drag.note||playing())return;
-    try{drag.preview=preview(e,drag);draw();}catch{}
+    if(drag?.id!==e.pointerId||playing())return;
+    if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>7)drag.moved=true;
+    if(drag.kind!=='object' && drag.moved){
+      drag.kind='pan';
+      playback.position=clamp(drag.cursor-(e.clientX-drag.x)/timeline.clientWidth*span(),0,limit);
+      draw();return;
+    }
+    if(drag.kind==='object'&&drag.note&&drag.moved)try{drag.preview=preview(e,drag);draw();}catch{}
   };
   timeline.onpointerup = e => {
     if (drag?.id !== e.pointerId) return;
     const origin=drag;drag=null;
     if(playing())return;
     const {t,lane}=point(e,origin.start);
-    if(!origin.note){playback.position=t;place(lane,t);return;}
-    if(lane!==origin.lane||Math.abs(e.clientX-origin.x)>4){
+    if(origin.kind!=='object'){
+      if(origin.moved || Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>7){
+        playback.position=clamp(origin.cursor-(e.clientX-origin.x)/timeline.clientWidth*span(),0,limit);
+        draw();return;
+      }
+      playback.position=t;
+      if(!['tap','hold','chord'].includes(ws('type').value)){selected=origin.note||null;refresh('Swipe to navigate · select Edit to adjust objects');}
+      else place(lane,t);
+      return;
+    }
+    if(origin.moved||Math.hypot(e.clientX-origin.x,e.clientY-origin.y)>7){
       try{
         selected=preview(e,origin);
         editor.edit(editor.notes.map(n=>n===origin.note?selected:n));

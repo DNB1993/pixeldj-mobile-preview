@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css?v=12">
+  <link rel="stylesheet" href="./pixel-dj.css?v=13">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V12</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V13</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -76,32 +76,36 @@
       <div class="ws-head"><div><small id="ws-track"></small><h1 id="ws-title">Level Creator</h1></div><button id="ws-back">Home</button></div>
       <p id="ws-status" role="status"></p>
       <div id="ws-ready" hidden>
-        <div class="ws-row"><button id="ws-play" class="primary">● Play / record</button>
+        <div class="ws-row"><button id="ws-listen" aria-label="Listen without recording">▶ Listen</button><button id="ws-play" class="primary">● Record</button>
           <select id="ws-rate" aria-label="Playback speed"><option value="1">1× speed</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select>
           <output id="ws-time" aria-label="Playhead"></output></div>
         <input id="ws-seek" type="range" min="0" step="any" value="0" aria-label="Song position">
         <div id="ws-palette" class="ws-row" role="group" aria-label="Note objects">
-          <select id="ws-type" aria-label="Add object"><option value="tap">Tap</option><option value="hold">Sustain</option><option value="chord">Chord</option></select>
+          <select id="ws-type" aria-label="Add object"><option value="navigate" selected>↔ Navigate</option><option value="edit">✎ Edit</option><option value="tap">＋ Tap</option><option value="hold">＋ Sustain</option><option value="chord">＋ Chord</option></select>
           <select id="ws-grid" aria-label="Placement grid"><option value="0">Magnet off</option><option value="beat">Beat magnet</option><option value="half">Half beat</option><option value="notes">Note magnet</option><option value=".05">50 ms grid</option><option value=".1">100 ms grid</option></select>
           <select id="ws-zoom" aria-label="Timeline zoom"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option></select>
         </div>
-        <canvas id="ws-timeline" aria-label="Timeline. Place objects, drag to move, and drag a sustain tail to resize."></canvas>
+        <canvas id="ws-timeline" aria-label="Timeline. Swipe to navigate; select an object type to add notes. Drag notes to edit."></canvas>
         <div id="ws-pads" role="group" aria-label="Recording lanes"></div>
-        <div id="ws-edit">
-          <div class="ws-row"><select id="ws-notes" aria-label="Select note"></select><button id="ws-delete">Delete</button></div>
+        <div id="ws-actions" class="ws-row"><button id="ws-undo" aria-label="Undo">↶</button><button id="ws-redo" aria-label="Redo">↷</button><button id="ws-delete">Delete</button><button id="ws-more" aria-label="More tools">⋯</button><button id="ws-save" class="primary">Save</button><button id="ws-test">Test</button></div>
+        <div id="ws-edit" hidden role="dialog" aria-modal="true" aria-label="Workshop tools">
+          <div class="ws-sheet">
+          <div class="ws-sheet-head"><strong>Tools</strong><button id="ws-tools-close">Done</button></div>
+          <div class="ws-row" id="ws-tool-tabs"><button data-tool="note" aria-pressed="true">Object</button><button data-tool="range">Range</button><button data-tool="files">Files</button></div>
+          <div id="ws-tool-note">
+          <div class="ws-row"><select id="ws-notes" aria-label="Select note"></select></div>
           <div class="ws-row"><button id="ws-earlier">−10 ms</button><button id="ws-later">+10 ms</button><button id="ws-move">Move to cursor</button></div>
-          <div class="ws-row"><button id="ws-undo">Undo</button><button id="ws-redo">Redo</button></div>
           <div class="ws-row" id="ws-properties" hidden>
             <label>Lane <select id="ws-lane" aria-label="Object lane"></select></label>
             <label id="ws-tail-label" hidden>Length (s) <input id="ws-length" type="number" min=".025" step=".01" aria-label="Sustain length"></label>
             <label id="ws-other-label" hidden>Chord lane <select id="ws-other" aria-label="Chord second lane"></select></label>
           </div>
-          <details><summary>Replace range</summary><div class="ws-row">
+          </div><div id="ws-tool-range" hidden><div class="ws-row">
             <label>From (s)<input id="ws-from" type="number" min="0" step="any" value="0"></label>
             <label>To (s)<input id="ws-to" type="number" min="0" step="any"></label>
-            <button id="ws-replace">Record range…</button></div></details>
-          <div class="ws-row"><button id="ws-save" class="primary">Save chart</button><button id="ws-test">Save &amp; test-play</button></div>
-          <div class="ws-row"><button id="ws-export">Export JSON</button><label class="import">Import JSON<input id="ws-import" type="file" accept=".json,application/json"></label></div>
+            <button id="ws-replace">Replace &amp; record</button></div></div>
+          <div id="ws-tool-files" hidden class="ws-row"><button id="ws-export">Export JSON</button><label class="import">Import JSON<input id="ws-import" type="file" accept=".json,application/json"></label></div>
+          </div>
         </div>
       </div>
     </section>
@@ -164,6 +168,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=12"></script>
+  <script type="module" src="./pixel-dj.mjs?v=13"></script>
 </body>
 </html>

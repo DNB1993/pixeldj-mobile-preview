@@ -1,5 +1,6 @@
+import { buildMusicMap, snapMusicNote, snapMusicChart } from './workshop-smart.mjs?v=14';
 import { adjustObject, createObject } from './workshop-magnet.mjs?v=12';
-import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=12';
+import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=14';
 import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=12';
 
 const $ = id => document.getElementById(id);
@@ -10,7 +11,7 @@ const seconds = t => t.toFixed(3) + ' s';
 export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay, timingOffset = () => 0, prepare = () => {} }) {
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
-  let drag, beatGrid, capture = false, captureFloor = 0, completed = [];
+  let drag, beatGrid, musicMap, instrumental=[], capture = false, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
   const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
@@ -18,6 +19,17 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   const span = () => Math.min(Number(ws("zoom").value) || 4, editor.target.duration);
   const viewStart = t => clamp(t - span() / 2, 0, editor.target.duration - span());
 
+  function ensureMusicMap(){
+    if(!musicMap){
+      const frames=analyze(playback.buffer);
+      musicMap=buildMusicMap(playback.buffer,frames,instrumental);
+      beatGrid=musicMap.grid;
+    }
+    return musicMap;
+  }
+  function smart(note,exclude,head=true,tail=true){
+    return snapMusicNote(note,ensureMusicMap(),{head,tail,neighbors:editor.notes.filter(n=>n!==exclude),min:0,max:editor.target.duration});
+  }
   function magnet(exclude) {
     const mode = ws('grid').value;
     if (mode === 'beat' || mode === 'half') return beatGrid ? {step:beatGrid.period/(mode==='half'?2:1),phase:beatGrid.phase} : {};
@@ -28,7 +40,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     return {duration:editor.target.duration,lanes,magnet:snap?magnet(exclude):{}};
   }
   function change(note, changes, snap=true) {
-    const next=adjustObject(note,changes,options(note,snap));
+    let next=adjustObject(note,changes,options(note,snap));
+    if(snap&&ws('grid').value==='smart')next=smart(next,note,changes.t!==undefined,changes.end!==undefined);
     editor.edit(editor.notes.map(n=>n===note?next:n));
     selected=next;
     playback.position=next.t;
@@ -42,6 +55,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     if((mode==='beat'||mode==='half')&&!beatGrid){
       ws('grid').value='0';refresh('No reliable beat grid. Use free placement or the timing grid.');return;
     }
+    if(mode==='smart')ensureMusicMap();
     draw();
   };
   ws('zoom').onchange=()=>{drag=null;draw();};
@@ -76,6 +90,13 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       ctx.fillStyle='#67567b';
       const step=snap.step, phase=snap.phase||0;
       for(let tick=phase+Math.ceil((start-phase)/step)*step;tick<=start+range;tick+=step)ctx.fillRect(x(tick),0,1,h);
+    }
+    if(ws('grid').value==='smart'&&musicMap){
+      for(const a of musicMap.anchors){
+        if(a.t<start)continue;if(a.t>start+range)break;
+        ctx.fillStyle=a.kind==='instrument'||a.kind==='melody'?'#a987db':a.kind==='release'?'#6c8b88':'#51445e';
+        ctx.globalAlpha=a.kind==='grid'?.28:.45;ctx.fillRect(x(a.t),0,1,h);
+      }ctx.globalAlpha=1;
     }
     ctx.font = '11px system-ui';
     LANES.slice(0, lanes).forEach(({ key, color }, lane) => {
@@ -143,7 +164,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     if (!completed.length) return;
     const grid = ws('grid').value !== '0';
     let notes = gestureNotes(completed);
-    if(grid) notes=notes.map(n=>adjustObject(n,{t:n.t},options(n)));
+    if(ws('grid').value==='smart') notes=snapMusicChart(notes,ensureMusicMap(),{min:captureFloor,max:limit,neighbors:editor.notes});
+    else if(grid) notes=notes.map(n=>adjustObject(n,{t:n.t},options(n)));
     // A snap at a punch boundary must never put the replacement into a neighboring range.
     if (grid && notes.some(n => n.t < captureFloor || n.t >= limit || n.end > limit)) {
       notes = gestureNotes(completed);
@@ -282,7 +304,15 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       limit = buffer.duration;
       ws('from').value = 0;
       ws('to').value = ws('seek').max = limit;
-      ws('grid').value = '0';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;
+      ws('grid').value = 'smart';ws('type').value='navigate';ws('zoom').value='4';beatGrid=undefined;musicMap=undefined;instrumental=[];
+      if(track.melodyChart){
+        try{
+          const res=await fetch(track.melodyChart,{signal:session.signal});
+          if(res.ok){const data=await res.json();if(data.song===track.url&&Math.abs(data.duration-buffer.duration)<.025)instrumental=data.charts?.expert||[];}
+        }catch(e){if(session.signal.aborted)throw e;}
+      }
+      session.signal.throwIfAborted();
+      ensureMusicMap();
       for(const name of ['lane','other'])ws(name).replaceChildren(...LANES.slice(0,lanes).map((l,i)=>new Option(l.name,i)));
       ws('pads').replaceChildren(...LANES.slice(0, lanes).map(({ name, color }, lane) => {
         const pad = document.createElement('button');
@@ -308,7 +338,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   function place(lane, t) {
     if (!["tap","hold","chord"].includes(ws("type").value)) return;
     if (t >= limit) return say('Move the cursor before the end to add a note.');
-    const note = createObject(ws('type').value,t,lane,options());
+    let note = createObject(ws('type').value,t,lane,options());
+    if(ws('grid').value==='smart')note=smart(note,null,true,note.type==='hold');
     selected = note;
     editor.edit([...editor.notes, note]);
     refresh();
@@ -369,9 +400,11 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   };
   function preview(e, origin) {
     const {t,lane}=point(e,origin.start);
-    return origin.resize
+    let next = origin.resize
       ? adjustObject(origin.note,{end:origin.note.end+t-origin.t},options(origin.note))
       : adjustObject(origin.note,{t:origin.note.t+t-origin.t,lane:origin.note.lane+lane-origin.lane},options(origin.note));
+    if(ws('grid').value==='smart')next=smart(next,origin.note,!origin.resize,origin.resize);
+    return next;
   }
   timeline.onpointermove=e=>{
     if(drag?.id!==e.pointerId||playing())return;
@@ -424,6 +457,15 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     if(other===selected.lane){refresh('Choose a different chord lane.');return;}
     const next={...selected,other};
     editor.edit(editor.notes.map(n=>n===selected?next:n));selected=next;refresh();
+  };
+  ws('snap').onclick=()=>{
+    if(!editor.notes.length)return say('No notes to snap.');
+    const next=snapMusicChart(editor.notes,ensureMusicMap());
+    try{validateNotes(next,editor.target);}catch(e){return say('Snap would create a conflict. Adjust the overlapping objects first.');}
+    const moved=next.filter((n,i)=>n.t!==editor.notes[i].t||n.end!==editor.notes[i].end).length;
+    if(moved){editor.edit(next);selected=null;refresh('Smart snapped '+moved+' notes · Undo available');}
+    else refresh('Notes already aligned or no reliable nearby sound.');
+    ws('edit').hidden=true;
   };
   ws('delete').onclick = () => { editor.remove(selected); refresh(); };
   ws('undo').onclick = () => { editor.undo(); refresh(); };

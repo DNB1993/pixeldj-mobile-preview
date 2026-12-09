@@ -1,4 +1,4 @@
-import { createWorkshop } from './workshop.mjs?v=13';
+import { createWorkshop } from './workshop.mjs?v=14';
 import { createRhythmGame } from './rhythm-game.mjs?v=12';
 
 import { audibleContextTime } from './rhythm-engine.mjs?v=12';

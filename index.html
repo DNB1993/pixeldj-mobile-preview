@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css?v=13">
+  <link rel="stylesheet" href="./pixel-dj.css?v=14">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V13</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V14</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -82,7 +82,7 @@
         <input id="ws-seek" type="range" min="0" step="any" value="0" aria-label="Song position">
         <div id="ws-palette" class="ws-row" role="group" aria-label="Note objects">
           <select id="ws-type" aria-label="Add object"><option value="navigate" selected>↔ Navigate</option><option value="edit">✎ Edit</option><option value="tap">＋ Tap</option><option value="hold">＋ Sustain</option><option value="chord">＋ Chord</option></select>
-          <select id="ws-grid" aria-label="Placement grid"><option value="0">Magnet off</option><option value="beat">Beat magnet</option><option value="half">Half beat</option><option value="notes">Note magnet</option><option value=".05">50 ms grid</option><option value=".1">100 ms grid</option></select>
+          <select id="ws-grid" aria-label="Placement grid"><option value="smart" selected>Smart snap</option><option value="0">Magnet off</option><option value="beat">Beat magnet</option><option value="half">Half beat</option><option value="notes">Note magnet</option><option value=".05">50 ms grid</option><option value=".1">100 ms grid</option></select>
           <select id="ws-zoom" aria-label="Timeline zoom"><option value="2">2 s</option><option value="4" selected>4 s</option><option value="8">8 s</option></select>
         </div>
         <canvas id="ws-timeline" aria-label="Timeline. Swipe to navigate; select an object type to add notes. Drag notes to edit."></canvas>
@@ -94,7 +94,7 @@
           <div class="ws-row" id="ws-tool-tabs"><button data-tool="note" aria-pressed="true">Object</button><button data-tool="range">Range</button><button data-tool="files">Files</button></div>
           <div id="ws-tool-note">
           <div class="ws-row"><select id="ws-notes" aria-label="Select note"></select></div>
-          <div class="ws-row"><button id="ws-earlier">−10 ms</button><button id="ws-later">+10 ms</button><button id="ws-move">Move to cursor</button></div>
+          <div class="ws-row"><button id="ws-earlier">−10 ms</button><button id="ws-later">+10 ms</button><button id="ws-move">Move to cursor</button><button id="ws-snap">Snap all</button></div>
           <div class="ws-row" id="ws-properties" hidden>
             <label>Lane <select id="ws-lane" aria-label="Object lane"></select></label>
             <label id="ws-tail-label" hidden>Length (s) <input id="ws-length" type="number" min=".025" step=".01" aria-label="Sustain length"></label>
@@ -168,6 +168,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=13"></script>
+  <script type="module" src="./pixel-dj.mjs?v=14"></script>
 </body>
 </html>

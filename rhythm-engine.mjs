@@ -288,7 +288,7 @@ function tonalLane(pitch) {
 
 // All difficulties and stage cues read the same observed attacks. The labels are
 // mixture-level proxies: low thump, mid attack, bright tick, or pitched onset.
-function musicalEvents(frames) {
+export function musicalEvents(frames) {
   if (onsetCache.has(frames)) return onsetCache.get(frames);
   const events = [];
   const strengths = frames.map(f => Math.sqrt(f.rise * Math.max(0.02, f.flux)));

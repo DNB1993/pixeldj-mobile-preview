@@ -75,7 +75,7 @@ export function concertLayer(canvas) {
     }
     last = -Infinity;
   }
-  function draw(now, time, cues, reduced) {
+  function draw(now, time, cues, reduced, section='Groove', combo=0) {
     if (last !== -Infinity && reduced === wasReduced && (reduced || now - last < 32)) return;
     last = now;
     wasReduced = reduced;
@@ -95,6 +95,21 @@ export function concertLayer(canvas) {
       }
     }
     ctx.globalAlpha = 1;
+    if(!reduced){
+      const hue=section==='Peak'?'#e8a068':section==='Break'?'#6b85ee':'#b481de';
+      ctx.strokeStyle=hue;ctx.lineWidth=1;ctx.globalAlpha=.15+attack*.25;
+      // Perspective diamond visuals on the LED wall, driven by song position.
+      for(let i=0;i<5;i++){
+        const z=((time*.6+i/5)%1),r=w*(.04+.43*z),cy=h*.27;
+        ctx.beginPath();ctx.moveTo(w/2,cy-r*.5);ctx.lineTo(w/2+r,cy);ctx.lineTo(w/2,cy+r*.5);ctx.lineTo(w/2-r,cy);ctx.closePath();ctx.stroke();
+      }
+      // Sustained player combos energize local spark fountains, not a full-screen flash.
+      ctx.globalAlpha=Math.min(.55,combo/80)*attack;ctx.fillStyle=hue;
+      for(const side of [.19,.81])for(let i=0;i<12;i++){
+        const f=(time*1.7+i*.083)%1;ctx.fillRect(w*side+Math.sin(i*3)*f*w*.06,h*.73-f*h*.22,2,2);
+      }
+      ctx.globalAlpha=1;
+    }
     for (const side of [0.12, 0.88]) {
       const x = w * side, y = h * 0.08;
       const target = w * (1 - side + (reduced ? 0 : 0.06 * Math.sin(time * 0.65)));

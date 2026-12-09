@@ -1,8 +1,8 @@
-import { createWorkshop } from './workshop.mjs?v=15';
-import { createRhythmGame } from './rhythm-game.mjs?v=15';
+import { createWorkshop } from './workshop.mjs?v=16';
+import { createRhythmGame } from './rhythm-game.mjs?v=16';
 
 import { audibleContextTime } from './rhythm-engine.mjs?v=12';
-import { latestCueIndex } from './rhythm-concert.mjs?v=10';
+import { latestCueIndex } from './rhythm-concert.mjs?v=16';
 
 let concertAnalysis, concertEvents, lastCue = -1;
 

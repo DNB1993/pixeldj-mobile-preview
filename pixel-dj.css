@@ -395,3 +395,25 @@ body.workshop-open main {padding:0;max-width:none;overflow:hidden}
  #ws-ready,#workshop.live #ws-ready{grid-template-columns:minmax(0,1fr) 250px}
  #ws-actions{grid-template-columns:repeat(6,minmax(0,1fr))}
 }
+
+/* Festival release: compact phrase strip, full-height editor, unobtrusive game progress. */
+#ws-ready {grid-template-rows:auto auto auto auto minmax(0,1fr) auto auto}
+#ws-phrasebar{display:grid;grid-template-columns:36px minmax(0,1fr) 36px 42px;gap:5px}
+#workshop #ws-phrasebar button,#workshop #ws-phrasebar select{min-height:34px;height:34px}
+#ws-loop[aria-pressed=true]{background:#b67ae2;color:#170c23}
+#workshop.live #ws-phrasebar{display:none}
+#workshop.live #ws-ready{grid-template-rows:auto auto minmax(0,1fr) auto}
+#ws-tool-phrase p{margin:4px 0;font-size:12px;line-height:1.45}
+#rh-progress{position:absolute;inset:0 0 auto;height:3px;background:#191426;z-index:2;pointer-events:none}
+#rh-progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#63f2b1,#c48bff);transition:width .12s linear}
+#rh-practice-tools{display:grid;grid-template-columns:1fr .75fr 1fr;gap:4px;grid-column:1/-1}
+#rh-practice-tools button,#rh-practice-tools select{min-width:0;padding:5px;font-size:12px}
+#rh-report{font-size:11px;line-height:1.4;margin:4px 0;color:#dbc5ee}
+@media(max-height:560px){#workshop #ws-pads button{height:64px}#workshop #ws-phrasebar button,#workshop #ws-phrasebar select{height:30px;min-height:30px}}
+@media(orientation:landscape) and (max-height:460px){
+ #ws-ready{grid-template-rows:auto auto auto auto minmax(0,1fr)}
+ #ws-phrasebar{grid-column:1/-1}
+ #ws-timeline,#ws-pads,#ws-actions{grid-row:5}
+ #workshop.live #ws-ready{grid-template-rows:auto auto minmax(0,1fr)}
+ #workshop.live #ws-timeline,#workshop.live #ws-pads{grid-row:3}
+}

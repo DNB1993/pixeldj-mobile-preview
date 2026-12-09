@@ -1,3 +1,4 @@
+import {songSections,sectionAt,waveform,rangeNotes,copyPhrase,pastePhrase,mirrorPhrase,simplifyPhrase,chartHealth} from './festival-tools.mjs?v=16';
 import { buildMusicMap, snapMusicNote, snapMusicChart } from './workshop-smart.mjs?v=14';
 import { adjustObject, createObject } from './workshop-magnet.mjs?v=12';
 import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=14';
@@ -11,6 +12,7 @@ const seconds = t => t.toFixed(3) + ' s';
 export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay, timingOffset = () => 0, prepare = () => {} }) {
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
+  let sections=[], wave=[], clipboard=null, loop=false, loopStart=0;
   let drag, beatGrid, musicMap, songLevel, instrumental=[], capture = false, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
@@ -24,6 +26,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       const frames=analyze(playback.buffer);
       musicMap=buildMusicMap(playback.buffer,frames,instrumental);
       beatGrid=musicMap.grid;
+      sections=songSections(frames,playback.buffer.duration,beatGrid);
+      wave=waveform(playback.buffer);
     }
     return musicMap;
   }
@@ -65,6 +69,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     const t = position(), start = drag?.kind === "pan" ? viewStart(t) : drag?.start ?? viewStart(t), range = span();
     ws('time').textContent = seconds(t);
     ws('seek').value = t;
+    const phrase=sectionAt(sections,t);
+    if(phrase)ws('section').value=String(phrase.index);
     const w = timeline.clientWidth, h = timeline.clientHeight;
     const scale = Math.min(2, devicePixelRatio);
     if (timeline.width !== Math.round(w * scale) || timeline.height !== Math.round(h * scale)) {
@@ -84,6 +90,18 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     for (let tick = Math.ceil(start); tick <= start + range; tick++) {
       ctx.fillStyle='#49434d';ctx.fillRect(x(tick),0,1,h);
       ctx.font='10px system-ui';ctx.fillStyle='#c9bfd1';ctx.fillText(tick+'s',x(tick)+3,12);
+    }
+    // Real audio envelope behind notes, with phrase borders and the musical ruler.
+    ctx.fillStyle='#b4a1d7';ctx.globalAlpha=.12;
+    for(let px=0;px<w;px+=2){
+      const i=Math.min(wave.length-1,Math.max(0,Math.floor((start+px/w*range)/editor.target.duration*wave.length)));
+      const amp=(wave[i]||0)*h*.42;ctx.fillRect(px,h/2-amp,2,amp*2);
+    }
+    ctx.globalAlpha=1;
+    for(const phrase of sections){
+      if(phrase.start<start||phrase.start>start+range)continue;
+      ctx.fillStyle='#bfa5ec';ctx.globalAlpha=.55;ctx.fillRect(x(phrase.start),0,2,h);
+      ctx.globalAlpha=1;ctx.font='10px system-ui';ctx.fillText(phrase.label,x(phrase.start)+4,24);
     }
     const snap=magnet(selected);
     if(snap.step>0){
@@ -200,7 +218,10 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
 
   function tick() {
     if (!playing()) return;
-    if (playback.time() >= limit) return pause('End of recording range.');
+    if(playback.time()>=limit){
+      if(loop&&!capture){playback.position=loopStart;playback.start(0,Number(ws('rate').value));}
+      else return pause('End of recording range.');
+    }
     draw();
     frame = requestAnimationFrame(tick);
   }
@@ -215,7 +236,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       capture = record;
       ws("edit").hidden = true;
       if (range) {
-        editor.beginRange(...range);
+        if(record)editor.beginRange(...range);
         playback.position = range[0];
       } else if (playback.position >= editor.target.duration) playback.position = 0;
       limit = range?.[1] ?? editor.target.duration;
@@ -258,6 +279,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
 
   function close() {
     if (playing()) pause();
+    loop=false;
     if (editor?.dirty && !confirm('Leave Workshop and discard unsaved edits?')) return false;
     task?.abort();
     playback?.dispose();
@@ -320,6 +342,8 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
       }
       session.signal.throwIfAborted();
       ensureMusicMap();
+      loop=false;clipboard=null;ws('loop').setAttribute('aria-pressed','false');
+      ws('section').replaceChildren(...sections.map(s=>new Option(s.label+' · '+s.start.toFixed(1)+'s',s.index)));
       for(const name of ['lane','other'])ws(name).replaceChildren(...LANES.slice(0,lanes).map((l,i)=>new Option(l.name,i)));
       ws('pads').replaceChildren(...LANES.slice(0, lanes).map(({ name, color }, lane) => {
         const pad = document.createElement('button');
@@ -367,13 +391,46 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   ws('open').onclick = open;
   ws('back').onclick = close;
   ws('play').onclick = () => playing() ? pause() : start();
-  ws('listen').onclick = () => playing() ? pause() : start(undefined,false);
+  ws('listen').onclick = () => {
+    if(playing())return pause();
+    if(loop){const p=sectionAt(sections,position());loopStart=p.start;return start([p.start,p.end],false);}
+    return start(undefined,false);
+  };
+  function jump(i){
+    if(!editor||playing())return;
+    const p=sections[Math.max(0,Math.min(sections.length-1,i))];if(!p)return;
+    playback.position=p.start;draw();
+  }
+  ws('section').onchange=()=>jump(Number(ws('section').value));
+  ws('prev').onclick=()=>jump(Number(ws('section').value)-1);
+  ws('next').onclick=()=>jump(Number(ws('section').value)+1);
+  ws('loop').onclick=()=>{loop=!loop;ws('loop').setAttribute('aria-pressed',String(loop));say(loop?'Loop phrase · press Listen':'Loop off');};
+  const bounds=()=>[ws('from').valueAsNumber,ws('to').valueAsNumber];
+  const checkRange=()=>{const [a,b]=bounds();if(b>editor.target.duration)throw Error('Range exceeds song');rangeNotes(editor.notes,a,b);return [a,b];};
+  function reportHealth(){
+    const h=chartHealth(editor.notes,editor.target.duration);
+    ws('health').textContent=h.count+' notes · '+h.density.toFixed(1)+'/s · '+h.overlap+' overlaps · '+h.close+' very close pairs. Range: '+bounds().map(t=>t.toFixed(2)).join('–')+' s';
+  }
+  function transform(fn,message){
+    try{const notes=fn();validateNotes(notes,editor.target);editor.edit(notes);selected=null;refresh(message);ws('edit').hidden=true;}
+    catch(e){say(e.message);ws('health').textContent=e.message;}
+  }
+  ws('copy').onclick=()=>{try{clipboard=copyPhrase(editor.notes,...checkRange());ws('health').textContent='Copied '+clipboard.notes.length+' notes';}catch(e){ws('health').textContent=e.message;}};
+  ws('paste').onclick=()=>transform(()=>pastePhrase(editor.notes,clipboard,position(),editor.target.duration),'Phrase pasted · Undo available');
+  ws('mirror').onclick=()=>transform(()=>mirrorPhrase(editor.notes,...checkRange(),lanes),'Range mirrored · Undo available');
+  ws('thin').onclick=()=>transform(()=>simplifyPhrase(editor.notes,...checkRange()),'Range simplified · Undo available');
+  ws('snap-range').onclick=()=>transform(()=>{
+    const [a,b]=checkRange(),group=rangeNotes(editor.notes,a,b),rest=editor.notes.filter(n=>!group.includes(n));
+    return [...rest,...snapMusicChart(group,ensureMusicMap(),{min:a,max:b,neighbors:rest})].sort((a,b)=>a.t-b.t);
+  },'Range snapped · Undo available');
+  ws('use-phrase').onclick=()=>{const p=sectionAt(sections,position());ws('from').value=p.start;ws('to').value=p.end;reportHealth();};
   ws('type').onchange = () => {drag=null;draw();say(ws('type').value==='navigate'?'Navigate · swipe or tap to seek':ws('type').value==='edit'?'Edit · drag objects; swipe empty space to navigate':'Tap to add · swipe empty space to navigate');};
   ws('more').onclick = () => {ws('edit').hidden=false;};
   ws('tools-close').onclick = () => {ws('edit').hidden=true;};
   for(const button of ws('tool-tabs').querySelectorAll('button'))button.onclick=()=>{
     for(const b of ws('tool-tabs').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===button));
-    for(const tab of ['note','range','files'])ws('tool-'+tab).hidden=tab!==button.dataset.tool;
+    for(const tab of ['note','range','files','phrase'])ws('tool-'+tab).hidden=tab!==button.dataset.tool;
+    if(button.dataset.tool==='phrase')reportHealth();
   };
   ws('seek').oninput = e => {
     const value = Number(e.target.value);

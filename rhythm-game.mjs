@@ -1,10 +1,11 @@
+import {songSections,sectionAt,performanceReport} from './festival-tools.mjs?v=16';
 import {
-  analyze, audibleContextTime, correctedSongTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
+  analyze, detectBeatGrid, audibleContextTime, correctedSongTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, makeMelodyChart, RhythmPlayback, RhythmRun, trackFingerprint,
 } from './rhythm-engine.mjs?v=12';
 
 import { readChart, songIdentity } from './workshop-engine.mjs?v=12';
-import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=10';
+import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=16';
 
 const $ = (id) => document.getElementById(id);
 const COUNTDOWN = 3;
@@ -44,6 +45,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   settings.offset = clamp(Number(settings.offset) || 0, -250, 250);
 
   let part = "melody", chartKey, runRecordKey;
+  let practice=false, phrases=[], phraseIndex=0, practiceEnd=Infinity, practiceRate=1;
   let phase = 'closed', menuView, settingsFromHome = false, load, cache, track, level, run, playback, audioContext;
   let pads = [], receptors = [], geometry, animation = 0, calibration, pendingStart;
   const reduced = () => motion.matches || settings.reduced;
@@ -255,13 +257,14 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     return cache.cues;
   }
 
-  async function loadGame() {
+  async function loadGame(practiceMode=false) {
     if (phase !== 'closed') return;
     track = getTrack();
     if (!track) {
       status('Select or import a song first.');
       return;
     }
+    practice=practiceMode===true;phraseIndex=0;practiceRate=1;
     level = difficulty.value;
     part = $("rh-part").value;
     chartKey = level + ":" + part;
@@ -319,6 +322,16 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
         if (!cache.charts.get(chartKey).length) throw new Error('No clear note onsets were found in this track.');
         runRecordKey = recordKey(track.library ? track.url : cache.fingerprint, level, part);
       }
+      cache.grid=detectBeatGrid(cache.frames,cache.buffer.duration);
+      phrases=songSections(cache.frames,cache.buffer.duration,cache.grid);
+      if(practice){
+        const all=cache.charts.get(chartKey);
+        phrases=phrases.filter(p=>all.some(n=>n.t>=p.start&&(n.end??n.t)<p.end));
+        if(!phrases.length)throw Error('No playable practice phrases.');
+      }
+      $('rh-practice-tools').hidden=!practice;
+      $('rh-results-next').hidden=!practice;
+      $('rh-practice-rate').value='1';
       load = null;
       resetRun();
       if (document.hidden || context.state !== 'running') {
@@ -335,7 +348,14 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   function resetRun() {
     playback?.dispose();
     playback = new RhythmPlayback(audioContext, cache.buffer, volume());
-    run = new RhythmRun(cache.charts.get(chartKey), level);
+    const all=cache.charts.get(chartKey);
+    const p=practice?phrases[phraseIndex]:null;
+    practiceEnd=p?.end??cache.buffer.duration;
+    playback.position=p?.start??0;
+    run = new RhythmRun(p?all.filter(n=>n.t>=p.start&&(n.end??n.t)<p.end):all, level);
+    if(p)$('rh-difficulty').textContent='Practice · '+p.label;
+    $('rh-prev-phrase').disabled=phraseIndex===0;
+    $('rh-next-phrase').disabled=$('rh-results-next').disabled=phraseIndex>=phrases.length-1;
     seenRevision = 0;
     frameCount = frameSum = 0;
     previousFrame = undefined;
@@ -346,7 +366,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   }
 
   function schedule() {
-    playback.start(COUNTDOWN);
+    playback.start(COUNTDOWN,practice?practiceRate:1);
     setPhase('countdown');
     counter.textContent = COUNTDOWN;
     counter.hidden = false;
@@ -416,7 +436,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     const record = { score: run.score, accuracy: run.accuracy, combo: run.bestCombo };
     const improved = !previous || record.score > previous.score
       || record.score === previous.score && record.accuracy > previous.accuracy;
-    if (improved) {
+    if (improved && !practice) {
       records.set(key, record);
       writeLocal(key, record);
     }
@@ -425,8 +445,12 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     $('rh-final-accuracy').textContent = `${run.accuracy}%`;
     $('rh-final-combo').textContent = `${run.bestCombo}×`;
     $('rh-final-count').textContent = `${run.hits} / ${run.misses}`;
-    $('rh-final-record').textContent = (improved ? record : previous).score.toLocaleString();
-    setMenu('results', 'Song complete', improved && run.hits ? 'New local record' : track.title);
+    $('rh-final-record').textContent = practice?'Practice · unranked':(improved ? record : previous).score.toLocaleString();
+    const report=performanceReport(run.notes,phrases);
+    const timing=report.mean===null?'No scored taps':Math.abs(report.mean).toFixed(1)+' ms '+(report.mean<0?'early':'late')+' average · '+report.p95.toFixed(0)+' ms p95';
+    const lane=report.lanes.filter(l=>l.total).sort((a,b)=>a.hits/a.total-b.hits/b.total)[0];
+    $('rh-report').textContent=timing+(lane?' · Work on '+LANES[lane.lane].name:'')+(report.weakest?' · Phrase '+(report.weakest.index+1):'');
+    setMenu('results', practice?'Phrase complete':'Song complete', practice?'Practice scores do not affect records':improved && run.hits ? 'New local record' : track.title);
   }
 
   function startPlaying(songTime) {
@@ -578,6 +602,13 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     if (run) {
       const lead = DIFFICULTIES[level].lead;
       const yAt = (at) => hit - (at - time) / lead * (hit + 6);
+      const grid=cache?.grid;
+      if(grid){
+        const step=grid.period;
+        for(let t=grid.phase+Math.ceil((time-grid.phase)/step)*step;t<=time+lead;t+=step){
+          const y=yAt(t);line(0,y,width,y,'#b69bd54a',1);
+        }
+      }
       const drawNote = (note) => {
         if (note.state === 'hit' || note.state === 'miss') return;
         const { x, width: laneWidth } = targets[note.lane];
@@ -599,6 +630,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
           ctx.globalAlpha = note.pressed?.has(lane) ? 0.35 : 1;
           ctx.fillStyle = LANES[lane].color;
           ctx.fillRect(center - noteWidth / 2, y - 6, noteWidth, 12);
+          ctx.fillStyle='#ffffff66';ctx.fillRect(center-noteWidth/2+2,y-5,noteWidth-4,2);
           ctx.fillStyle = '#171022';
           if (note.power) {
             ctx.font = '900 10px system-ui';
@@ -634,7 +666,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     startPlaying(songTime);
     const time = songTime;
     if (phase === 'countdown') {
-      const numeral = String(Math.max(1, Math.ceil(playback.position - songTime)));
+      const numeral = String(Math.max(1, Math.ceil((playback.position - songTime)/(practice?practiceRate:1))));
       if (counter.textContent !== numeral) counter.textContent = numeral;
     } else if (phase === 'playing') {
       if (previousFrame !== undefined) {
@@ -643,10 +675,10 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       }
       previousFrame = now;
       const before = run.hits;
-      run.advance(time - Math.max(0,settings.offset)/1000 - 0.025);
+      run.advance(time - Math.max(0,settings.offset)/1000*(practice?practiceRate:1) - 0.025);
       react(now, before);
-      if (songTime >= cache.buffer.duration + 0.035
-          && (run.judged === run.notes.length || time >= cache.buffer.duration)) finish();
+      if (songTime >= practiceEnd + 0.035
+          && (run.judged === run.notes.length || time >= practiceEnd)) finish();
     }
     if (now >= toastUntil) {
       const offset = run?.judgment?.offset;
@@ -654,7 +686,10 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       const text = phase === 'playing' && now - lastFeedback < 620 ? run.feedback + timing : '';
       if (feedback.textContent !== text) feedback.textContent = text;
     }
-    stage.draw(now, songTime, cache?.cues ?? [], reduced() || !!menuView);
+    const p=sectionAt(phrases,songTime);
+    const start=practice?phrases[phraseIndex]?.start??0:0;
+    $('rh-progress').firstElementChild.style.width=run?Math.max(0,Math.min(100,100*(songTime-start)/Math.max(.01,practiceEnd-start)))+'%':'0%';
+    stage.draw(now, songTime, cache?.cues ?? [], reduced() || !!menuView,p?.kind,run?.combo??0);
     if (!menuView) draw(now, time);
   }
 
@@ -749,7 +784,17 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
 
   motion.addEventListener('change', updateSettings);
   difficulty.addEventListener('change', updateRecord);
-  $('rh-mode').addEventListener('click', loadGame);
+  $('rh-mode').addEventListener('click', () => loadGame(false));
+  $('rh-practice-home').onclick=()=>loadGame(true);
+  function changePhrase(delta){
+    if(!practice||!['paused','results'].includes(phase))return;
+    const next=phraseIndex+delta;
+    if(next<0||next>=phrases.length)return;
+    phraseIndex=next;countdown(true);
+  }
+  $('rh-prev-phrase').onclick=()=>changePhrase(-1);
+  $('rh-next-phrase').onclick=$('rh-results-next').onclick=()=>changePhrase(1);
+  $('rh-practice-rate').onchange=e=>{practiceRate=Number(e.target.value);};
   $('rh-home-settings').onclick = () => { prepare(); settingsMenu(true); };
   $('rh-pause').onclick = () => pause();
   $('rh-resume').onclick = () => countdown(false);

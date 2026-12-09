@@ -1,9 +1,9 @@
 import {
   analyze, audibleContextTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
-  makeChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs?v=9';
+  makeChart, makeMelodyChart, RhythmPlayback, RhythmRun, trackFingerprint,
+} from './rhythm-engine.mjs?v=10';
 
-import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=9';
+import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=10';
 
 const $ = (id) => document.getElementById(id);
 const COUNTDOWN = 3;
@@ -42,6 +42,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   };
   settings.offset = clamp(Number(settings.offset) || 0, -250, 250);
 
+  let part = "melody", chartKey;
   let phase = 'closed', menuView, settingsFromHome = false, load, cache, track, level, run, playback, audioContext;
   let pads = [], receptors = [], geometry, animation = 0, calibration, pendingStart;
   const reduced = () => motion.matches || settings.reduced;
@@ -64,10 +65,11 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     writeLocal(SETTINGS_KEY, settings);
   }
 
+  $("rh-part").addEventListener("change", updateRecord);
   function updateRecord() {
     const selected = getTrack();
     const id = selected?.library ? selected.url : cache?.url === selected?.url ? cache?.fingerprint : null;
-    const record = id && getRecord(`pixeldj.record.v1:${id}:${difficulty.value}`);
+    const record = id && getRecord(`pixeldj.record.v1:${id}:${difficulty.value}${$("rh-part").value==="melody"?":melody-v10":""}`);
     $('rh-home-record').hidden = !record;
     if (record) $('rh-home-record').textContent = `Best ${record.score.toLocaleString()} · ${record.accuracy}%`;
   }
@@ -235,6 +237,8 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       return;
     }
     level = difficulty.value;
+    part = $("rh-part").value;
+    chartKey = level + ":" + part;
     const task = new AbortController();
     load = task;
     settingsFromHome = false;
@@ -243,7 +247,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     setOpen(true);
     populateLanes(DIFFICULTIES[level].lanes);
     $('rh-title').textContent = track.title;
-    $('rh-difficulty').textContent = `${level[0].toUpperCase()}${level.slice(1)} · ${pads.length} lanes`;
+    $('rh-difficulty').textContent = `${level[0].toUpperCase()}${level.slice(1)} · ${pads.length} lanes · ${part === "melody" ? "Melody" : "Mix"}`;
     setMenu('loading', 'Analyzing audio', track.title);
     try {
       const context = await initAudio();
@@ -251,8 +255,8 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       observeContext(context);
       await prepareAnalysis(track.url, context, task.signal);
       if (task.signal.aborted) return;
-      if (!cache.charts.has(level)) cache.charts.set(level, makeChart(cache.buffer, level, cache.frames));
-      if (!cache.charts.get(level).length) throw new Error('No clear note onsets were found in this track.');
+      if (!cache.charts.has(chartKey)) cache.charts.set(chartKey, (part === "melody" ? makeMelodyChart : makeChart)(cache.buffer, level, cache.frames));
+      if (!cache.charts.get(chartKey).length) throw new Error('No clear note onsets were found in this track.');
       load = null;
       resetRun();
       if (document.hidden || context.state !== 'running') {
@@ -269,7 +273,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   function resetRun() {
     playback?.dispose();
     playback = new RhythmPlayback(audioContext, cache.buffer, volume());
-    run = new RhythmRun(cache.charts.get(level), level);
+    run = new RhythmRun(cache.charts.get(chartKey), level);
     seenRevision = 0;
     frameCount = frameSum = 0;
     previousFrame = undefined;
@@ -345,7 +349,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     clearInputs();
     updateScores();
     setPhase('results');
-    const key = `pixeldj.record.v1:${track.library ? track.url : cache.fingerprint}:${level}`;
+    const key = `pixeldj.record.v1:${track.library ? track.url : cache.fingerprint}:${level}${part==="melody"?":melody-v10":""}`;
     const previous = getRecord(key);
     const record = { score: run.score, accuracy: run.accuracy, combo: run.bestCombo };
     const improved = !previous || record.score > previous.score

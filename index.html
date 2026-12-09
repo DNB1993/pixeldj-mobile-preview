@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="./pixel-dj.css?v=8">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V9</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V10</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -27,10 +27,10 @@
           <option value="hard">Hard</option>
           <option value="expert">Expert</option>
         </select>
-        <button id="rh-mode" class="primary">Play</button>
+        <select id="rh-part" aria-label="Musical part"><option value="melody" selected>Melody</option><option value="mix">Full mix</option></select><button id="rh-mode" class="primary">Play</button>
         <button id="rh-home-settings">Settings</button>
         <small id="rh-home-record" hidden></small>
-        <details id="rh-help"><summary>Guide</summary><p>Hold the tails, tap linked notes together, repeat striped notes, and drag arrows to the next lane. Clear a ★ phrase to double the next six hits.</p></details>
+        <details id="rh-help"><summary>Guide</summary><p>Melody follows the featured pitched phrases; Full mix follows the wider rhythm. Hold the tails, tap linked notes together, repeat striped notes, and drag arrows to the next lane. Clear a ★ phrase to double the next six hits.</p></details>
       </div>
       <div id="transport" hidden>
         <div class="controls">
@@ -129,6 +129,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=9"></script>
+  <script type="module" src="./pixel-dj.mjs?v=10"></script>
 </body>
 </html>

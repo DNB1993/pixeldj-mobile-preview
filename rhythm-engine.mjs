@@ -466,6 +466,144 @@ export function makeChart(buffer, level, frames = analyze(buffer)) {
   return chart;
 }
 
+// A featured melody chart uses one shared pitch contour at all difficulties.
+// Optional separated lead frames improve the evidence, without changing audio playback.
+export function melodyMaster(buffer, frames = analyze(buffer), leadFrames = frames) {
+  const grid = detectBeatGrid(frames, buffer.duration);
+  const lead = musicalEvents(leadFrames).filter(e => e.melodic).map(e => ({ ...e, source: 'lead' }));
+  // Recover sustained, pitched phrases that can be masked by loud percussion.
+  // Require a stable partial for at least 60ms before accepting a pitch change.
+  let start = -1, pitch = 0;
+  const segments = [];
+  function close(end) {
+    if (start < 0 || end - start < 6) return;
+    const first = leadFrames[start], last = leadFrames[end - 1];
+    const onset = Math.max(0, first.t - 0.012);
+    const existing = lead.find(e => Math.abs(e.t - onset) < 0.075 && pitchDistance(e.pitch, pitch) < 0.18);
+    if (existing) {
+      existing.release = Math.max(existing.release || 0, last.t);
+    } else if (first.tone >= 0.48 && first.magnitude >= 0.005) {
+      const nearby = leadFrames.slice(Math.max(0,start-3),start+3);
+      // Do not turn a steady tone into arbitrary taps; accept real attacks or a
+      // voiced change, including a legato pitch transition.
+      const previous = segments.at(-1);
+      const transition = previous && first.t - previous.end < 0.12 && pitchDistance(pitch,previous.pitch) > 0.095;
+      const attack = Math.max(...nearby.map(f => f.tonalRise || 0));
+      if (transition || attack > first.magnitude * 0.15) {
+        lead.push({ t:onset, pitch, release:last.t, strength:Math.max(0.05,first.magnitude*6),
+          contrast:2, source:'lead', melodic:true, layered:false, frame:start });
+      }
+    }
+    segments.push({ pitch, end:last.t });
+  }
+  for (let i=0;i<=leadFrames.length;i++) {
+    const f=leadFrames[i];
+    const voiced=f && f.pitch>=150 && f.pitch<=3200 && f.tone>=0.46 && f.magnitude>=0.004;
+    if (voiced && (start<0 || pitchDistance(f.pitch,pitch)<0.10)) {
+      if(start<0){start=i;pitch=f.pitch;}
+      continue;
+    }
+    close(i);
+    start=voiced?i:-1;pitch=voiced?f.pitch:0;
+  }
+  // A repeated pitch keeps its identity. Quantile boundaries are learned once
+  // for the song, not rotated randomly with note index or difficulty.
+  const pitches=[...new Set(lead.map(e=>Math.round(69+12*Math.log2(e.pitch/440))))].sort((a,b)=>a-b);
+  const pitchLane=p=> {
+    const midi=Math.round(69+12*Math.log2(p/440)), i=pitches.indexOf(midi);
+    return pitches.length<=1?1:Math.min(3,Math.floor(4*i/pitches.length));
+  };
+  const out=[];
+  for(const e of lead.sort((a,b)=>a.t-b.t)){
+    if(e.t<0.25 || e.t>buffer.duration-.20)continue;
+    let t=e.t;
+    if(grid){
+      const step=grid.step/2, target=grid.phase+Math.round((t-grid.phase)/step)*step;
+      if(Math.abs(target-t)<0.022)t=target;
+    }
+    const n={...e,t,lane:pitchLane(e.pitch)};
+    const prev=out.at(-1);
+    if(prev && n.t-prev.t<.065){
+      if(n.strength>prev.strength)out[out.length-1]=n;
+    }else out.push(n);
+  }
+  return out;
+}
+
+export function makeMelodyChart(buffer, level, frames = analyze(buffer), leadFrames = frames) {
+  const d=DIFFICULTIES[level], lead=melodyMaster(buffer,frames,leadFrames);
+  if(!lead.length)return makeChart(buffer,level,frames);
+  const master=selectAttacks(frames,buffer.duration,'expert');
+  // Only fill gaps with distinct supporting beats. A lead riff should remain
+  // recognizable even during a busy drum groove.
+  const exclusion=level==='expert'?.12:level==='hard'?.17:.24;
+  let cursor=0;
+  const support=[];
+  for(const e of master){
+    while(cursor+1<lead.length && Math.abs(lead[cursor+1].t-e.t)<Math.abs(lead[cursor].t-e.t))cursor++;
+    if(Math.abs(lead[cursor].t-e.t)<exclusion)continue;
+    if(e.melodic || e.contrast<1.65)continue;
+    support.push({...e,source:'rhythm'});
+  }
+  // All difficulty levels reduce the same lead events. Lower difficulty
+  // preserves salient melody accents with wider spacing instead of new notes.
+  const gap={easy:.44,normal:.235,hard:.14,expert:.085}[level];
+  const events=[...lead,...support].sort((a,b)=>a.t-b.t);
+  const scores=[0],back=[],take=[];let j=0;
+  for(let i=0;i<events.length;i++){
+    const e=events[i];
+    while(j<i&&e.t-events[j].t>=gap-1e-6)j++;
+    const w=(e.source==='lead'?5.5:0.65)*Math.sqrt(Math.max(.025,e.strength))*
+      (e.source==='lead'?1.5:Math.min(1.7,Math.sqrt(e.contrast||1)));
+    const score=scores[j]+w;
+    take[i]=score>scores[i];back[i]=j;scores.push(Math.max(score,scores[i]));
+  }
+  const chosen=[];
+  for(let n=events.length;n>0;){const i=n-1;if(take[i])chosen.push(events[i]);n=take[i]?back[i]:i;}
+  chosen.reverse();
+  const notes=[];
+  for(let i=0;i<chosen.length;i++){
+    const e=chosen[i], next=chosen[i+1];
+    const lane=d.lanes===3?Math.min(2,Math.floor(e.lane*3/4)):e.lane;
+    const note={type:'tap',t:e.t,lane,source:e.source};
+    if(e.source==='lead'){
+      note.pitch=e.pitch;
+      const nextLead=chosen.slice(i+1).find(n=>n.source==='lead');
+      const release=Math.max(e.release||e.t,sustainedEnd(leadFrames,e,Math.min(e.t+1.8,buffer.duration-.2))||e.t);
+      const end=Math.min(release,e.t+1.8,buffer.duration-.2,(nextLead?.t??Infinity)-.065);
+      if(level!=='easy' && end-e.t>=.30){
+        note.type='hold';note.end=end;
+        // Do not cut a genuine held melody short just to fit a backing drum.
+        while(chosen[i+1]?.source==='rhythm' && chosen[i+1].t<end+.06)i++;
+      } else if((level==='hard'||level==='expert') && next?.source==='lead' &&
+          next.t-e.t>=.165 && next.t-e.t<=.55 && directionalPhrase(leadFrames,e,next)){
+        note.type='slide';note.to=next.lane;note.end=next.t;i++;
+      }
+    } else if(level!=='easy' && e.layered) {
+      const other=Math.min(d.lanes-1,e.other);
+      if(other!==lane){note.type='chord';note.other=other;}
+    }
+    notes.push(note);
+  }
+  if(level==='hard'||level==='expert'){
+    for(let i=0;i<notes.length-2;i++){
+      const a=notes[i],b=notes[i+1],c=notes[i+2],dt=b.t-a.t;
+      if([a,b,c].every(n=>n.source==='rhythm'&&n.type==='tap'&&n.lane===a.lane)&&dt<.28&&Math.abs(c.t-b.t-dt)<.035){
+        a.type=b.type=c.type='roll';i+=2;
+      }
+    }
+  }
+  let phrase=0,earliest=7;
+  if(level!=='easy')for(let i=0;i<=notes.length-4;i++){
+    const group=notes.slice(i,i+4);
+    if(group[0].t>=earliest&&group[3].t-group[0].t<=3&&group.every(n=>n.type==='tap'||n.type==='roll')){
+      for(const n of group)n.power=phrase+1;
+      phrase++;earliest=group[3].t+10;i+=3;
+    }
+  }
+  return notes;
+}
+
 export class RhythmRun {
   constructor(chart, level) {
     this.notes = chart.map((note) => ({ ...note, state: 'pending' }));

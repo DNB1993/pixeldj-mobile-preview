@@ -1,7 +1,7 @@
-import { createWorkshop } from './workshop.mjs?v=11.1';
-import { createRhythmGame } from './rhythm-game.mjs?v=11';
+import { createWorkshop } from './workshop.mjs?v=12';
+import { createRhythmGame } from './rhythm-game.mjs?v=12';
 
-import { audibleContextTime } from './rhythm-engine.mjs?v=11';
+import { audibleContextTime } from './rhythm-engine.mjs?v=12';
 import { latestCueIndex } from './rhythm-concert.mjs?v=10';
 
 let concertAnalysis, concertEvents, lastCue = -1;
@@ -234,6 +234,7 @@ const game = createRhythmGame({
 
 const workshop = createWorkshop({
   getTrack: () => tracks[idx], initAudio: async () => { await init(); return ac; },
+  prepare() { audio.pause(); clearConcert(); show.demo = false; }, timingOffset: game.timingOffset,
   decoded: game.decoded, volume: () => audio.volume, status, updateRecord: game.updateRecord,
   testPlay() { $('rh-part').value = 'custom'; game.loadGame(); },
 });
@@ -258,7 +259,7 @@ for (const button of modes) {
   });
 }
 
-fetch('./library.json')
+fetch('./library.json?v=12')
   .then((response) => {
     if (!response.ok) throw new Error('Library unavailable.');
     return response.json();
@@ -296,7 +297,7 @@ document.addEventListener('fullscreenchange', () => {
 
 function lockRecording(value) {
   recording = value;
-  for (const id of ['format', 'song', 'file', 'seek', 'restart', 'play', 'record']) $(id).disabled = value;
+  for (const id of ['format', 'song', 'file', 'seek', 'restart', 'play', 'record', 'ws-open']) $(id).disabled = value;
   for (const button of modes) button.disabled = value;
   $('stop').disabled = !value;
 }

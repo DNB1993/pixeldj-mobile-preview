@@ -1,9 +1,9 @@
 import {
-  analyze, audibleContextTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
+  analyze, audibleContextTime, correctedSongTime, calibrationOffset, clamp, concertCues, DIFFICULTIES, inputTimestamp, LANES,
   makeChart, makeMelodyChart, RhythmPlayback, RhythmRun, trackFingerprint,
-} from './rhythm-engine.mjs?v=11';
+} from './rhythm-engine.mjs?v=12';
 
-import { readChart, songIdentity } from './workshop-engine.mjs?v=11';
+import { readChart, songIdentity } from './workshop-engine.mjs?v=12';
 import { concertLayer, hapticCue } from './rhythm-concert.mjs?v=10';
 
 const $ = (id) => document.getElementById(id);
@@ -80,7 +80,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
           if (chart) key = recordKey(song, difficulty.value, mode, chart.revision);
         } catch { /* Play reports invalid saved data. */ }
       }
-    } else if (id) key = recordKey(id, difficulty.value, mode);
+    } else if (id) key = recordKey(id, difficulty.value, mode === 'melody' && selected.melodyChart ? 'stem' : mode);
     const record = key && getRecord(key);
     $('rh-home-record').hidden = !record;
     if (record) $('rh-home-record').textContent = `Best ${record.score.toLocaleString()} · ${record.accuracy}%`;
@@ -88,7 +88,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
 
   function recordKey(id, level, mode, revision) {
     if (mode === 'custom') return 'pixeldj.record.custom.v1:' + JSON.stringify([id, level, revision]);
-    return `pixeldj.record.v1:${id}:${level}${mode === 'melody' ? ':melody-v10' : ''}`;
+    return `pixeldj.record.v1:${id}:${level}${mode === 'melody' ? ':melody-v10' : mode === 'stem' ? ':melody-stem-v12' : ''}`;
   }
 
   function setPhase(value) {
@@ -288,6 +288,32 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
         if (!chart?.notes.length) throw new Error('Save a Custom chart with notes in Workshop first.');
         cache.charts.set(chartKey, chart.notes);
         runRecordKey = recordKey(song, level, part, chart.revision);
+      } else if (part === 'melody' && track.melodyChart) {
+        chartKey = level + ':stem-v12';
+        if (!cache.charts.has(chartKey)) {
+          const response = await fetch(track.melodyChart + '?v=12', {signal: task.signal});
+          if (!response.ok) throw new Error('Instrumental chart could not be loaded. Try Full mix or Workshop.');
+          const chart = await response.json();
+          task.signal.throwIfAborted();
+          const notes = chart.charts?.[level], lanes = DIFFICULTIES[level].lanes;
+          if (chart.version !== 1 || chart.song !== track.url || !Number.isFinite(chart.duration)
+              || Math.abs(chart.duration - cache.buffer.duration) > .025 || !Array.isArray(notes) || !notes.length)
+            throw new Error('Instrumental chart does not match this song.');
+          let last = -1;
+          for (const n of notes) {
+            if (!['tap','hold','slide','chord','roll'].includes(n.type)
+                || !Number.isFinite(n.t) || n.t < last || n.t < 0 || n.t >= cache.buffer.duration
+                || !Number.isInteger(n.lane) || n.lane < 0 || n.lane >= lanes
+                || (['hold','slide'].includes(n.type) && (!Number.isFinite(n.end) || n.end <= n.t || n.end > cache.buffer.duration))
+                || (n.type === 'slide' && (!Number.isInteger(n.to) || n.to < 0 || n.to >= lanes || n.to === n.lane))
+                || (n.type === 'chord' && (!Number.isInteger(n.other) || n.other < 0 || n.other >= lanes || n.other === n.lane)))
+              throw new Error('Invalid instrumental chart.');
+            last = n.end ?? n.t;
+          }
+          cache.charts.set(chartKey,notes);
+        }
+        $('rh-difficulty').textContent = level + ' · Instrumental melody';
+        runRecordKey = recordKey(track.url,level,'stem');
       } else {
         if (!cache.charts.has(chartKey)) cache.charts.set(chartKey, (part === "melody" ? makeMelodyChart : makeChart)(cache.buffer, level, cache.frames));
         if (!cache.charts.get(chartKey).length) throw new Error('No clear note onsets were found in this track.');
@@ -351,7 +377,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     if (phase !== 'playing' && phase !== 'countdown') return;
     const playing = phase === 'playing';
     playback.pause();
-    if (playing) run.pause(playback.position - settings.offset / 1000);
+    if (playing) run.pause(playback.position);
     clearInputs();
     counter.hidden = true;
     feedback.textContent = '';
@@ -414,7 +440,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     const songTime = playback?.time(timestamp);
     startPlaying(songTime);
     if (phase !== 'playing' || audioContext.state !== 'running') return false;
-    const hits = run.hits, time = songTime - settings.offset / 1000;
+    const hits = run.hits, time = correctedSongTime(playback,timestamp,settings.offset);
     if (action === 'press') run.press(lane, input, time);
     else if (action === 'move') run.move(input, lane, time);
     else run.release(input, time, canceled);
@@ -606,7 +632,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
     tickCalibration(now);
     const songTime = playback?.time(now) ?? 0;
     startPlaying(songTime);
-    const time = songTime - settings.offset / 1000;
+    const time = songTime;
     if (phase === 'countdown') {
       const numeral = String(Math.max(1, Math.ceil(playback.position - songTime)));
       if (counter.textContent !== numeral) counter.textContent = numeral;
@@ -617,7 +643,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
       }
       previousFrame = now;
       const before = run.hits;
-      run.advance(time - 0.025);
+      run.advance(time - Math.max(0,settings.offset)/1000 - 0.025);
       react(now, before);
       if (songTime >= cache.buffer.duration + 0.035
           && (run.judged === run.notes.length || time >= cache.buffer.duration)) finish();
@@ -744,6 +770,7 @@ export function createRhythmGame({ getTrack, initAudio, prepare, volume, status 
   });
 
   return {
+    timingOffset: () => settings.offset,
     prepareAnalysis,
     decoded,
     loadGame,

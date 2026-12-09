@@ -1,19 +1,20 @@
-import { adjustObject, createObject } from './workshop-magnet.mjs?v=11.1';
-import { analyze, detectBeatGrid, clamp, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=11';
-import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=11';
+import { adjustObject, createObject } from './workshop-magnet.mjs?v=12';
+import { analyze, detectBeatGrid, clamp, correctedSongTime, DIFFICULTIES, inputTimestamp, LANES, RhythmPlayback } from './rhythm-engine.mjs?v=12';
+import { ChartEditor, gestureNotes, parseChart, readChart, songIdentity, validateNotes } from './workshop-engine.mjs?v=12';
 
 const $ = id => document.getElementById(id);
 const ws = name => $('ws-' + name);
 const say = message => { ws('status').textContent = message; };
 const seconds = t => t.toFixed(3) + ' s';
 
-export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay }) {
+export function createWorkshop({ getTrack, initAudio, decoded, volume, status, updateRecord, testPlay, timingOffset = () => 0, prepare = () => {} }) {
   const screen = $('workshop'), timeline = ws('timeline'), ctx = timeline.getContext('2d');
   let task, editor, playback, lanes, selected, limit, frame, starting = false;
   let drag, beatGrid, captureFloor = 0, completed = [];
   const held = new Map();
   const playing = () => !!playback?.source;
   const position = stamp => clamp(playback.time(stamp), playing() ? playback.position : 0, limit ?? editor.target.duration);
+  const capturePosition = stamp => playing() ? clamp(correctedSongTime(playback,inputTimestamp(stamp),timingOffset()),captureFloor,limit) : position(inputTimestamp(stamp));
   const span = () => Math.min(Number(ws("zoom").value) || 4, editor.target.duration);
   const viewStart = t => clamp(t - span() / 2, 0, editor.target.duration - span());
 
@@ -127,7 +128,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     }
     try { validateNotes(editor.notes, editor.target); }
     catch (error) { message = error.message; }
-    say(message || (playing() ? 'Recording · tap or hold the pads' : editor.dirty ? 'Unsaved edits · ' + editor.notes.length + ' notes' : 'Tap the timeline to place a note. Play to record.'));
+    say(message || (playing() ? 'Recording · tap or hold the pads' : editor.dirty ? 'Unsaved edits · ' + editor.notes.length + ' notes' : 'Choose an object or press Play / record. Tap the colored lanes with the melody.'));
     draw();
   }
 
@@ -159,7 +160,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     captureFloor = 0;
     cancelAnimationFrame(frame);
     screen.classList.remove('live');
-    ws('play').textContent = 'Play / record';
+    ws('play').textContent = '● Play / record';
     ws('rate').disabled = false;
     limit = editor.target.duration;
     refresh(message);
@@ -202,7 +203,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
 
   function down(id, lane, stamp) {
     if (held.has(id)) return;
-    const t = position(inputTimestamp(stamp));
+    const t = capturePosition(stamp);
     if (t >= limit) return say('Move the cursor before the end to add a note.');
     held.set(id, { t, lane });
     ws('pads').children[lane].classList.add('active');
@@ -212,7 +213,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
     const p = held.get(id);
     if (!p) return;
     held.delete(id);
-    if (!canceled) completed.push({ ...p, end: Math.max(p.t, position(inputTimestamp(stamp))) });
+    if (!canceled) completed.push({ ...p, end: Math.max(p.t, capturePosition(stamp)) });
     if (![...held.values()].some(n => n.lane === p.lane)) ws('pads').children[p.lane].classList.remove('active');
     if (!held.size) flush();
     if (canceled) say('Interrupted press canceled.');
@@ -239,6 +240,7 @@ export function createWorkshop({ getTrack, initAudio, decoded, volume, status, u
   async function open() {
     const track = getTrack(), level = $('rh-level').value;
     if (!track) return status('Select or import a song first.');
+    prepare();
     const session = new AbortController();
     task = session;
     ws('track').textContent = track.title + ' · ' + level;

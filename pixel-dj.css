@@ -329,3 +329,12 @@ body.workshop-open > header { display: none; }
 #ws-timeline {border-radius:8px;border:1px solid #51435f;cursor:crosshair}
 #ws-pads button {height:clamp(76px,14dvh,112px);min-width:0;padding:6px}
 @media(max-height:460px){#workshop.live #ws-pads button {height:clamp(54px,17dvh,76px)}}
+
+/* Make the creator visible at the top of every home mode, including fullscreen. */
+.ws-launch { display:flex; align-items:center; justify-content:space-between; gap:8px;
+  width:100%; min-height:54px; margin:0 0 8px; padding:9px 12px;
+  background:#e3b0ff; color:#21102e; border-color:#f3d8ff; border-radius:10px;
+  font-weight:900; text-align:left; }
+.ws-launch small {color:#432358; font-weight:600; font-size:11px;text-align:right;}
+@media(max-width:360px){.ws-launch small{max-width:45%;}}
+#workshop #ws-pads button {min-width:0; padding-inline:3px;font-weight:800;}

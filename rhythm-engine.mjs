@@ -29,6 +29,12 @@ export function audibleContextTime(context, time = performance.now()) {
     + (time - performance.now()) / 1000;
 }
 
+// Offset is wall-clock input latency, not a displacement of the song or its chart.
+export function correctedSongTime(playback, timestamp, offsetMs = 0) {
+  const offset = clamp(Number(offsetMs)||0, -250, 250);
+  return playback.time(timestamp - offset);
+}
+
 export class RhythmPlayback {
   constructor(context, buffer, volume) {
     this.context = context;

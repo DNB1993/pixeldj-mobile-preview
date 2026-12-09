@@ -1,6 +1,7 @@
 [
   {
     "title": "SIGMA FM - THE HYPER MAN",
-    "url": "songs/SIGMA-FM---THE-HYPER-MAN.m4a"
+    "url": "songs/SIGMA-FM---THE-HYPER-MAN.m4a",
+    "melodyChart": "charts/hyper-man-melody.json"
   }
 ]

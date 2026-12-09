@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>PixelDJ • Live Studio</title>
-  <link rel="stylesheet" href="./pixel-dj.css?v=11.1">
+  <link rel="stylesheet" href="./pixel-dj.css?v=12">
 </head>
 <body>
-  <header><b>▰ PixelDJ</b><small>Live Studio · V11</small></header>
+  <header><b>▰ PixelDJ</b><small>Live Studio · V12</small></header>
   <main id="app">
     <section id="dashboard" data-mode="game" aria-label="PixelDJ">
       <nav id="modebar" class="controls" aria-label="PixelDJ modes">
@@ -16,6 +16,7 @@
         <button data-mode="studio" aria-pressed="false">Studio</button>
         <button id="full" aria-label="Enter fullscreen">⛶</button>
       </nav>
+      <button id="ws-open" class="ws-launch" aria-label="Open Workshop level creator"><span>＋ Create level</span><small>Workshop · record your own notes</small></button>
       <div id="trackbar" class="controls">
         <select id="song" aria-label="Song library"><option value="">Select a track</option></select>
         <label class="import">Import<input id="file" type="file" multiple accept="audio/*"></label>
@@ -28,7 +29,6 @@
           <option value="expert">Expert</option>
         </select>
         <select id="rh-part" aria-label="Musical part"><option value="melody" selected>Melody</option><option value="mix">Full mix</option><option value="custom">Custom</option></select><button id="rh-mode" class="primary">Play</button>
-        <button id="ws-open">Workshop</button>
         <button id="rh-home-settings">Settings</button>
         <small id="rh-home-record" hidden></small>
         <details id="rh-help"><summary>Guide</summary><p>Melody follows the featured pitched phrases; Full mix follows the wider rhythm. Hold the tails, tap linked notes together, repeat striped notes, and drag arrows to the next lane. Clear a ★ phrase to double the next six hits.</p></details>
@@ -73,10 +73,10 @@
     </section>
 
     <section id="workshop" aria-labelledby="ws-title" hidden>
-      <div class="ws-head"><div><small id="ws-track"></small><h1 id="ws-title">Workshop</h1></div><button id="ws-back">Home</button></div>
+      <div class="ws-head"><div><small id="ws-track"></small><h1 id="ws-title">Level Creator</h1></div><button id="ws-back">Home</button></div>
       <p id="ws-status" role="status"></p>
       <div id="ws-ready" hidden>
-        <div class="ws-row"><button id="ws-play" class="primary">Play / record</button>
+        <div class="ws-row"><button id="ws-play" class="primary">● Play / record</button>
           <select id="ws-rate" aria-label="Playback speed"><option value="1">1× speed</option><option value=".75">0.75×</option><option value=".5">0.5×</option></select>
           <output id="ws-time" aria-label="Playhead"></output></div>
         <input id="ws-seek" type="range" min="0" step="any" value="0" aria-label="Song position">
@@ -140,9 +140,9 @@
           <div id="rh-settings" hidden>
             <label><input id="rh-haptics" type="checkbox"> Hit vibration</label>
             <label><input id="rh-reduced" type="checkbox"> Reduced effects</label>
-            <label for="rh-latency">Timing offset <output id="rh-ms" for="rh-latency">0 ms</output></label>
+            <label for="rh-latency">Tap timing correction <output id="rh-ms" for="rh-latency">0 ms</output></label>
             <input id="rh-latency" type="range" min="-250" max="250" value="0">
-            <p id="rh-calibration-status" role="status">Tap with the clicks to measure your timing offset.</p>
+            <p id="rh-calibration-status" role="status">Tap with the clicks to measure your timing offset. The chart stays on the music.</p>
             <button id="rh-calibrate">Calibrate</button>
             <div class="rh-actions"><button id="rh-settings-back">Back</button></div>
           </div>
@@ -164,6 +164,6 @@
       </div>
     </section>
   </main>
-  <script type="module" src="./pixel-dj.mjs?v=11.1"></script>
+  <script type="module" src="./pixel-dj.mjs?v=12"></script>
 </body>
 </html>

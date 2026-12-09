@@ -1,4 +1,4 @@
-import { DIFFICULTIES } from './rhythm-engine.mjs?v=11';
+import { DIFFICULTIES } from './rhythm-engine.mjs?v=12';
 
 const requireThat = (condition, message) => { if (!condition) throw new Error(message); };
 const finite = Number.isFinite;
